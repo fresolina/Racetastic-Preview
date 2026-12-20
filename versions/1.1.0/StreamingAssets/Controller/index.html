@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Racetastic">
+<meta name="theme-color" content="#0b0f14">
+<meta name="format-detection" content="telephone=no">
+<title>Racetastic controller</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="controller.css">
+</head>
+<body data-screen="connect" data-layout="menu" data-link="idle">
+
+<!-- Keeps the screen awake while it plays; the script feeds it from a canvas. It sits under everything. -->
+<video id="awake" muted playsinline webkit-playsinline disablepictureinpicture disableremoteplayback aria-hidden="true" tabindex="-1"></video>
+
+<!-- 1: connect -->
+<main id="connect" class="screen">
+  <form id="joinForm" autocomplete="off" novalidate>
+    <h1>Racetastic</h1>
+    <div class="joinRow">
+      <label class="field">
+        <span>Your name</span>
+        <input id="name" type="text" inputmode="text" maxlength="16" value="Player" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false" enterkeyhint="go">
+      </label>
+      <button id="join" type="submit">JOIN</button>
+    </div>
+    <div class="options">
+      <button type="button" class="toggle" data-setting="autoAccel" aria-pressed="false"><span class="switch"></span>Auto-accelerate</button>
+      <button type="button" class="toggle" data-setting="feedback" aria-pressed="true"><span class="switch"></span>Buzz and sound</button>
+    </div>
+    <p class="note">Hold the phone sideways. Left thumb steers, right thumb drives.</p>
+    <p class="note" id="homeHint">For a full screen: Share, then Add to Home Screen.</p>
+  </form>
+</main>
+
+<!-- 2: the controller. Everything in here is driven by pointer events, not clicks.
+     Its controls carry pictures, not words; the glyphs for moving, choosing, going back and
+     respawning are the ones the game draws on the TV (Assets/Racetastic/Resources/Racetastic/Icons). -->
+<div id="pad" class="screen">
+
+  <div id="drive" class="layout">
+    <div id="steer" class="zone">
+      <!-- Steer: slide left or right. -->
+      <svg class="glyph" viewBox="0 0 48 48" aria-hidden="true"><path d="M3 24l16-13v26zM45 24L29 37V11z"/></svg>
+      <div id="steerMark" class="mark"><i class="rail"></i><i class="hub"></i><i id="steerKnob" class="knob"></i></div>
+    </div>
+    <div id="pedal" class="zone">
+      <!-- A missile is ready: flick up to fire it. -->
+      <div id="itemTint">
+        <svg class="flick" viewBox="0 0 48 48" aria-hidden="true"><path d="M24 12l18 18-6 6-12-12-12 12-6-6z"/></svg>
+        <svg class="fire" viewBox="0 0 48 48" aria-hidden="true"><g transform="rotate(-45 24 24)"><path d="M11 18h18c7 0 13 6 13 6s-6 6-13 6H11z"/><path d="M6 12h6l7 6h-8zM6 36h6l7-6h-8z"/><rect x="5" y="21" width="4" height="6" rx="1"/></g></svg>
+      </div>
+      <!-- Hold to go; while braking, the brake sign instead. -->
+      <svg class="glyph go" viewBox="0 0 48 48" aria-hidden="true"><path d="M8 20v10l16-12 16 12V20L24 8zM8 38v10l16-12 16 12V38L24 26z" transform="translate(0 -4)"/></svg>
+      <svg class="glyph stop" viewBox="0 0 48 48" aria-hidden="true"><path fill-rule="evenodd" d="M11 24a13 13 0 1 0 26 0a13 13 0 1 0 -26 0zM14.5 24a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0z"/><rect x="22.25" y="17" width="3.5" height="9" rx="1"/><circle cx="24" cy="29.5" r="2"/><path d="M9.86 38.14A20 20 0 0 1 9.86 9.86L12.33 12.33A16.5 16.5 0 0 0 12.33 35.67zM38.14 38.14A20 20 0 0 0 38.14 9.86L35.67 12.33A16.5 16.5 0 0 1 35.67 35.67z"/></svg>
+      <!-- Slide down to brake. -->
+      <div class="hint">
+        <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 36L6 18l6-6 12 12 12-12 6 6z"/></svg>
+        <svg viewBox="0 0 48 48" aria-hidden="true"><path fill-rule="evenodd" d="M11 24a13 13 0 1 0 26 0a13 13 0 1 0 -26 0zM14.5 24a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0z"/><rect x="22.25" y="17" width="3.5" height="9" rx="1"/><circle cx="24" cy="29.5" r="2"/><path d="M9.86 38.14A20 20 0 0 1 9.86 9.86L12.33 12.33A16.5 16.5 0 0 0 12.33 35.67zM38.14 38.14A20 20 0 0 0 38.14 9.86L35.67 12.33A16.5 16.5 0 0 1 35.67 35.67z"/></svg>
+      </div>
+      <div id="pedalMark" class="mark"><i class="ring"></i><i class="line"></i><i id="pedalKnob" class="knob"></i></div>
+      <div id="fireFlash" class="wash"></div>
+    </div>
+    <div id="respawn" role="button" aria-label="Respawn"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M39.97 30.81A17 17 0 1 1 34.93 11.98L31.39 16.19A11.5 11.5 0 1 0 34.81 28.93z"/><path d="M28.5 19.63L37.82 8.53 42.32 21.84z"/></svg></div>
+  </div>
+
+  <div id="menu" class="layout">
+    <div id="menuPad" class="zone">
+      <!-- Swipe to move (the arrows), tap to choose (the tick). -->
+      <svg class="glyph wide" viewBox="0 0 96 96" aria-hidden="true"><path d="M48 2l11 14H37zM48 94L37 80h22zM2 48l14-11v22zM94 48L80 59V37z"/><g transform="translate(24 24)"><path fill-rule="evenodd" d="M3 24a21 21 0 1 0 42 0a21 21 0 1 0 -42 0zM12 24.5l4-4 5.5 5.5 10.5-10.5 4 4L21.5 34z"/></g></svg>
+      <svg id="swipeAck" viewBox="0 0 48 48" aria-hidden="true"><path d="M24 6 L42 28 H30 V42 H18 V28 H6 Z"/></svg>
+      <i id="tapAck"></i>
+    </div>
+    <div id="back" role="button" aria-label="Back"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill-rule="evenodd" d="M3 24a21 21 0 1 0 42 0a21 21 0 1 0 -42 0zM20 11.5v5h8a9.5 9.5 0 0 1 0 19H16v-4.5h12a5 5 0 0 0 0-10h-8v5l-9-7.25z"/></svg></div>
+  </div>
+
+  <div id="pause" class="corner" role="button" aria-label="Pause">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+  </div>
+  <div id="gear" class="corner" role="button" aria-label="Settings">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="2" rx="1"/><circle cx="9" cy="7" r="3"/><rect x="3" y="16" width="18" height="2" rx="1"/><circle cx="15" cy="17" r="3"/></svg>
+  </div>
+  <div id="tag"></div>
+</div>
+
+<!-- Settings, opened from the corner of the controller -->
+<div id="settings" class="overlay">
+  <div class="card">
+    <button type="button" class="toggle" data-setting="autoAccel" aria-pressed="false"><span class="switch"></span>Auto-accelerate</button>
+    <button type="button" class="toggle" data-setting="feedback" aria-pressed="true"><span class="switch"></span>Buzz and sound</button>
+    <div class="cardRow">
+      <button type="button" id="leave" class="plain">Leave</button>
+      <button type="button" id="fullscreen" class="plain">Full screen</button>
+      <button type="button" id="settingsDone" class="solid">Done</button>
+    </div>
+  </div>
+</div>
+
+<!-- 3: connection lost (or not made yet). It does not take touches, so thumbs already down keep their place. -->
+<div id="link" class="overlay">
+  <div class="card">
+    <div class="spinner"></div>
+    <div id="linkText">Connecting&hellip;</div>
+    <button type="button" id="linkLeave" class="plain">Change name</button>
+  </div>
+</div>
+
+<!-- 4: the game is full -->
+<div id="full" class="screen">
+  <div class="card">
+    <h2>The game is full</h2>
+    <p>No more players can join right now.</p>
+    <div class="cardRow">
+      <button type="button" id="fullLeave" class="plain">Change name</button>
+      <button type="button" id="retry" class="solid">Try again</button>
+    </div>
+  </div>
+</div>
+
+<!-- Portrait: shown by a media query while the controller is up -->
+<div id="rotate" class="overlay">
+  <div class="phone"></div>
+  <div>Turn your phone sideways</div>
+</div>
+
+<script src="controller.js"></script>
+</body>
+</html>
