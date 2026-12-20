@@ -3,33 +3,82 @@
   <head>
     <meta charset="utf-8">
     <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
-    <title>Unity Web Player | Racetastic</title>
-    <link rel="shortcut icon" href="TemplateData/favicon.ico">
+    <meta name="build-version" content="39b97e89645d4f67bd2a781548eebb13">
+    <title>Racetastic</title>
+    <link rel="icon" href="TemplateData/icons/icon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="TemplateData/style.css">
+    <link rel="manifest" href="manifest.webmanifest">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <link rel="apple-touch-icon" href="TemplateData/icons/icon-maskable-512.png">
+    <script>
+      // Unity 6000.7.0f1 bug: with WebGPU, every touch throws "SuspendError: trying to suspend without
+      // WebAssembly.promising", as the engine's touch handler reaches a function that may pause (JSPI). Without JSPI
+      // the player runs as in a browser that lacks it, where nothing can wait for the GPU. Must run before the player
+      // loads. scripts/build-web.ps1 in unity-starter-kit fails once Unity no longer needs this.
+      if (navigator.maxTouchPoints > 0) {
+        delete WebAssembly.Suspending;
+        delete WebAssembly.promising;
+      }
+    </script>
   </head>
   <body>
-    <div id="unity-container" class="unity-desktop">
+    <div id="unity-container">
       <div id="unity-fullscreen-container">
         <canvas id="unity-canvas" width="960" height="600" tabindex="-1"></canvas>
         <div id="unity-loading-container">
           <div id="unity-loading-bar">
-            <div id="unity-logo"></div>
+            <img id="loading-art" src="TemplateData/loading.svg" width="320" height="200" alt="Loading">
             <div id="unity-progress-bar-empty">
               <div id="unity-progress-bar-full"></div>
+              <div id="unity-progress-bar-sheen"></div>
             </div>
+            <div id="unity-loading-step" role="status"></div>
           </div>
         </div>
       </div>
       <div id="unity-warning"> </div>
-      <div id="unity-footer">
-        <div id="unity-logo-title-footer"></div>
-        <div id="unity-fullscreen-button"></div>
-        <div id="unity-build-title">Racetastic</div>
+    </div>
+    <div id="update-dialog" role="dialog" aria-modal="true" aria-labelledby="update-question"
+         style="display: none; position: fixed; inset: 0; z-index: 10; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.6); font-family: sans-serif;">
+      <div style="background: #fff; color: #111; border-radius: 8px; padding: 24px; max-width: 320px; text-align: center;">
+        <p id="update-question" style="margin: 0 0 20px;">A new version is available. Download and start it now?</p>
+        <button id="update-ok" style="font-size: 16px; padding: 8px 24px; margin: 0 6px;">OK</button>
+        <button id="update-cancel" style="font-size: 16px; padding: 8px 24px; margin: 0 6px;">Cancel</button>
       </div>
     </div>
     <script>
-      let canvas = document.querySelector("#unity-canvas");
-      let fullscreenContainer = document.querySelector("#unity-fullscreen-container");
+      var container = document.querySelector("#unity-container");
+      var canvas = document.querySelector("#unity-canvas");
+      var loadingContainer = document.querySelector("#unity-loading-container");
+      var progressBarFull = document.querySelector("#unity-progress-bar-full");
+      var loadingStep = document.querySelector("#unity-loading-step");
+
+      // The loading screen: how far it is, 0 to 1, and never back. It stays up after the player has started, while the
+      // game sets its scene up, until the game takes it down (WebLoadingScreen.cs).
+      const playerStarted = 0.5; // WebLoadingScreen.Started
+      var loadedFraction = 0;
+      var loadingGivesUp;
+      function showLoading(fraction, step) {
+        loadedFraction = Math.max(loadedFraction, fraction);
+        loadingContainer.style.display = "block";
+        progressBarFull.style.width = 100 * loadedFraction + "%";
+        if (step !== undefined) loadingStep.textContent = step;
+      }
+      window.gameLoading = {
+        isShown: () => loadingContainer.style.display === "block",
+        step: (text, fraction) => {
+          showLoading(fraction, text);
+          // A game that fails while it sets up says no more: show what there is of it.
+          clearTimeout(loadingGivesUp);
+          loadingGivesUp = setTimeout(window.gameLoading.done, 60000);
+        },
+        done: () => {
+          clearTimeout(loadingGivesUp);
+          loadingContainer.style.display = "none";
+        },
+      };
+      var warningBanner = document.querySelector("#unity-warning");
 
       // Shows a temporary message banner/ribbon for a few seconds, or
       // a permanent error message on top of the canvas if type=='error'.
@@ -38,7 +87,6 @@
       // way that non-critical warnings and error messages are presented to the
       // user.
       function unityShowBanner(msg, type) {
-        var warningBanner = document.querySelector("#unity-warning");
         function updateBannerVisibility() {
           warningBanner.style.display = warningBanner.children.length ? 'block' : 'none';
         }
@@ -57,12 +105,12 @@
       }
 
       var buildUrl = "Build";
-      var loaderUrl = buildUrl + "/WebGL.loader.js";
+      var loaderUrl = buildUrl + "/46bd93b2c8c9e12dab0a828fc7029fb3.loader.js";
       var config = {
         arguments: [],
-        dataUrl: buildUrl + "/WebGL.data.unityweb",
-        frameworkUrl: buildUrl + "/WebGL.framework.js.unityweb",
-        codeUrl: buildUrl + "/WebGL.wasm.unityweb",
+        dataUrl: buildUrl + "/4376827a8bdffd426189c7ccd3295576.data.unityweb",
+        frameworkUrl: buildUrl + "/d86a92f68915902661393155da7e54da.framework.js.unityweb",
+        codeUrl: buildUrl + "/48abe8adf6cefc779e8909ed450b1b72.wasm.unityweb",
         streamingAssetsUrl: "StreamingAssets",
 
         // If you have a custom web site structure, or want to place multiple Unity build instances on the same page,
@@ -72,7 +120,7 @@
 
         companyName: "Acurati",
         productName: "Racetastic",
-        productVersion: "1.1.0",
+        productVersion: "1.1.1",
         showBanner: unityShowBanner,
         // errorHandler: function(err, url, line) {
         //    alert("error " + err + " occurred at line " + line);
@@ -82,69 +130,135 @@
         // },
       };
 
-      // By default, Unity keeps WebGL canvas render target size matched with
+      // By default Unity keeps WebGL canvas render target size matched with
       // the DOM size of the canvas element (scaled by window.devicePixelRatio)
       // Set this to false if you want to decouple this synchronization from
       // happening inside the engine, and you would instead like to size up
       // the canvas DOM size and WebGL render target sizes yourself.
       // config.matchWebGLToCanvasSize = false;
 
-      // If you would like all file writes inside Unity Application.persistentDataPath
-      // directory to automatically persist so that the contents are remembered when
-      // the user revisits the site the next time, uncomment the following line:
-      // config.autoSyncPersistentDataPath = true;
-      // This autosyncing is currently not the default behavior to avoid regressing
-      // existing user projects that might rely on the earlier manual
-      // JS_FileSystem_Sync() behavior, but in future Unity version, this will be
-      // expected to change.
-
       if (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) {
         // Mobile device style: fill the whole browser client area with the game canvas:
-
         var meta = document.createElement('meta');
         meta.name = 'viewport';
         meta.content = 'width=device-width, height=device-height, initial-scale=1.0, user-scalable=no, shrink-to-fit=yes';
         document.getElementsByTagName('head')[0].appendChild(meta);
-        document.querySelector("#unity-container").className = "unity-mobile";
-        canvas.className = "unity-mobile";
 
-        // To lower canvas resolution on mobile devices to gain some
-        // performance, uncomment the following line:
-        // config.devicePixelRatio = 1;
-
-
-      } else {
-        // Desktop style: Render the game canvas container in a window that can be maximized to fullscreen:
-        fullscreenContainer.style.width = "960px";
-        fullscreenContainer.style.height = "600px";
+        // A page may only go fullscreen from a touch, so the first one does it. Only the first: a player who leaves
+        // fullscreen stays out. The installed app is fullscreen and landscape by its manifest, and iPhones allow neither
+        // here.
+        const goFullscreen = async () => {
+          if (matchMedia("(display-mode: fullscreen), (display-mode: standalone)").matches) return;
+          const page = document.documentElement;
+          if (document.fullscreenElement || !page.requestFullscreen) return;
+          try {
+            await page.requestFullscreen({ navigationUI: "hide" });
+            await screen.orientation.lock("landscape");
+          } catch (error) {
+            console.warn(error); // The browser refused, so the page stays as it is.
+          }
+        };
+        addEventListener("touchend", goFullscreen, { once: true, capture: true });
       }
 
 
-      var script = document.createElement("script");
-      script.src = loaderUrl;
-      script.onload = () => {
-        const loadingContainer = document.querySelector("#unity-loading-container");
-        const progressBarFull = document.querySelector("#unity-progress-bar-full");
 
-        createUnityInstance(canvas, config, (progress) => {
-          if (progress < 1) {
-            loadingContainer.style.display = "block";
-            progressBarFull.style.width = 100 * progress + "%";
-          } else {
-            loadingContainer.style.display = "none";
-          }
-        }).then((unityInstance) => {
-                document.querySelector("#unity-fullscreen-button").onclick = () => {
-                  unityInstance.SetFullscreen(1);
-                };
+      function startUnity() {
+        // The service worker keeps the build, so Unity's own cache would only store it a second time.
+        if (navigator.serviceWorker && navigator.serviceWorker.controller) config.cacheControl = () => "no-store";
 
-              }).catch((message) => {
-                alert(message);
-              });
-            };
+        var script = document.createElement("script");
+        script.src = loaderUrl;
+        script.onload = () => {
+          // After a download of the whole build there is little left to load.
+          const from = loadedFraction;
+          createUnityInstance(canvas, config, (progress) => {
+            if (loadedFraction < playerStarted) showLoading(from + (playerStarted - from) * progress, "Starting");
+          }).then((unityInstance) => {
+            // A game that fails while it sets up says no more: show what there is of it.
+            if (window.gameLoading.isShown()) loadingGivesUp = setTimeout(window.gameLoading.done, 60000);
+          }).catch((message) => {
+            window.gameLoading.done();
+            alert(message);
+          });
+        };
+        document.body.appendChild(script);
+      }
 
-      document.body.appendChild(script);
+      // Sends the service worker a request and waits for its answer, passing on progress meanwhile.
+      function askWorker(worker, request, onProgress) {
+        return new Promise((resolve, reject) => {
+          const channel = new MessageChannel();
+          channel.port1.onmessage = (e) => {
+            if (e.data.progress !== undefined) onProgress(e.data.progress);
+            else if (e.data.error) reject(new Error(e.data.error));
+            else resolve(e.data);
+          };
+          worker.postMessage(request, [channel.port2]);
+        });
+      }
 
+      // The build on the server, or null when there is no telling: offline, or a build without version.json.
+      async function serverManifest() {
+        try {
+          const response = await fetch("version.json", { cache: "no-store", signal: AbortSignal.timeout(5000) });
+          const manifest = response.ok ? await response.json() : null;
+          return manifest && manifest.version ? manifest : null;
+        } catch {
+          return null;
+        }
+      }
+
+      function askToUpdate() {
+        const dialog = document.querySelector("#update-dialog");
+        dialog.style.display = "flex";
+        return new Promise((resolve) => {
+          const answer = (yes) => {
+            dialog.style.display = "none";
+            resolve(yes);
+          };
+          document.querySelector("#update-ok").onclick = () => answer(true);
+          document.querySelector("#update-cancel").onclick = () => answer(false);
+          document.querySelector("#update-ok").focus();
+        });
+      }
+
+      function showDownload(fraction) {
+        showLoading(0.4 * fraction, "Downloading");
+      }
+
+      // Downloads the server's build on the first visit, and later when the user agrees to it.
+      async function checkForUpdate() {
+        if (!("serviceWorker" in navigator)) return;
+        await navigator.serviceWorker.register("ServiceWorker.js");
+        const worker = (await navigator.serviceWorker.ready).active;
+        // On the first visit the worker takes over the page a moment after it is ready.
+        if (!navigator.serviceWorker.controller) {
+          await new Promise((resolve) => {
+            navigator.serviceWorker.addEventListener("controllerchange", resolve, { once: true });
+            setTimeout(resolve, 3000);
+          });
+        }
+
+        const manifest = await serverManifest();
+        if (!manifest) return;
+        const { version } = await askWorker(worker, { type: "current" });
+        if (version === manifest.version) return;
+        if (version && !(await askToUpdate())) return;
+
+        await askWorker(worker, { type: "download", manifest }, showDownload);
+        if (version) {
+          location.reload();
+          await new Promise(() => {}); // Until the page is gone.
+        }
+      }
+
+      checkForUpdate()
+        .catch((error) => {
+          console.warn(error);
+          unityShowBanner("The new version could not be downloaded.", "warning");
+        })
+        .then(startUnity);
     </script>
   </body>
 </html>

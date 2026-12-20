@@ -1,0 +1,473 @@
+/* Racetastic phone controller. Plain http page: nothing here needs a secure context. */
+
+/* How far the active zones stay from the screen's edges, so that the system's own edge gestures
+   (back, home bar, notch side) are not started by a thumb and a palm resting on the rim is ignored.
+   The first block is for browsers without max() or env(). */
+:root {
+  --edge-l: 20px;
+  --edge-r: 20px;
+  --edge-t: 8px;
+  --edge-b: 14px;
+  /* Set by the script from its millimetre constants. */
+  --lock: 62px;
+  --brake: 50px;
+}
+@supports (padding: max(1px, env(safe-area-inset-left))) {
+  :root {
+    --edge-l: max(20px, env(safe-area-inset-left));
+    --edge-r: max(20px, env(safe-area-inset-right));
+    --edge-t: max(8px, env(safe-area-inset-top));
+    --edge-b: max(14px, calc(env(safe-area-inset-bottom) + 6px));
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #0b0f14;
+  color: #e8eef5;
+  font: 16px/1.3 system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+  touch-action: manipulation;
+}
+/* Fixed, so that iPhone Safari has nothing to rubber-band. */
+body { position: fixed; left: 0; top: 0; right: 0; bottom: 0; }
+
+button, input { font: inherit; color: inherit; margin: 0; }
+button { -webkit-appearance: none; appearance: none; border: 0; cursor: pointer; touch-action: manipulation; }
+i { font-style: normal; }
+
+/* ---------- screens ---------- */
+
+.screen {
+  position: fixed; left: 0; top: 0; right: 0; bottom: 0;
+  z-index: 1;
+  display: none;
+  background: #0b0f14;
+}
+body[data-screen="connect"] #connect { display: flex; }
+body[data-screen="play"] #pad { display: block; }
+body[data-screen="full"] #full { display: flex; }
+
+.overlay {
+  position: fixed; left: 0; top: 0; right: 0; bottom: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+}
+
+/* The picture that keeps the screen awake: full size, because browsers only count a video that
+   is on screen and not tiny, and under every screen so it is never seen. */
+#awake {
+  position: fixed; left: 0; top: 0;
+  width: 100%; height: 100%;
+  z-index: 0;
+  object-fit: cover;
+  background: #0b0f14;
+  pointer-events: none;
+}
+
+/* ---------- 1: connect ---------- */
+
+#connect {
+  align-items: flex-start;
+  justify-content: center;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  padding: var(--edge-t) var(--edge-r) var(--edge-b) var(--edge-l);
+}
+#joinForm { width: 100%; max-width: 560px; margin: auto 0; padding: 10px 0; }
+#connect h1 { margin: 0 0 12px; font-size: 26px; letter-spacing: 0.04em; }
+.joinRow { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+.field { flex: 1 1 220px; display: block; }
+.field span { display: block; font-size: 13px; opacity: 0.7; margin-bottom: 4px; }
+#name {
+  display: block;
+  width: 100%;
+  height: 60px;
+  padding: 0 16px;
+  font-size: 22px; /* 16px or more, or iPhone Safari zooms in on focus */
+  border: 2px solid #2b3a4b;
+  border-radius: 14px;
+  background: #121a24;
+  outline: none;
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-appearance: none;
+  appearance: none;
+}
+#name:focus { border-color: #4da3ff; }
+#join {
+  flex: 1 1 180px;
+  height: 60px;
+  border-radius: 14px;
+  background: #1faa55;
+  color: #fff;
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+#join:active { background: #178a44; }
+.options { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 14px; }
+.note { margin: 12px 0 0; font-size: 13px; opacity: 0.6; }
+#homeHint { display: none; }
+body.ios-browser #homeHint { display: block; }
+
+.toggle {
+  flex: 1 1 200px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 8px 14px;
+  border-radius: 14px;
+  background: #121a24;
+  text-align: left;
+  font-size: 16px;
+}
+.switch {
+  flex: none;
+  position: relative;
+  width: 46px; height: 28px;
+  border-radius: 14px;
+  background: #33414f;
+  transition: background-color 120ms;
+}
+.switch::after {
+  content: "";
+  position: absolute; left: 3px; top: 3px;
+  width: 22px; height: 22px;
+  border-radius: 50%;
+  background: #e8eef5;
+  transition: transform 120ms;
+}
+.toggle[aria-pressed="true"] .switch { background: #1faa55; }
+.toggle[aria-pressed="true"] .switch::after { transform: translateX(18px); }
+
+/* ---------- 2: the controller ---------- */
+
+#pad {
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  overscroll-behavior: none;
+  cursor: default;
+  overflow: hidden;
+}
+/* Whatever is drawn inside a control is never the target of a touch. */
+#pad .zone > *, #pad .corner > *, #respawn > *, #back > * { pointer-events: none; }
+
+.layout { display: none; position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
+body[data-layout="drive"] #drive { display: block; }
+body[data-layout="menu"] #menu { display: block; }
+
+.zone {
+  position: absolute;
+  top: var(--edge-t);
+  bottom: var(--edge-b);
+  border-radius: 18px;
+  overflow: hidden;
+  touch-action: none;
+}
+/* What a zone is for, as a faint picture in its middle. */
+.glyph {
+  position: absolute; left: 50%; top: 50%;
+  width: 92px; height: 92px;
+  margin: -46px 0 0 -46px;
+  fill: rgba(255, 255, 255, 0.16);
+}
+.glyph.wide { width: 184px; height: 184px; margin: -92px 0 0 -92px; }
+/* A smaller reminder along the bottom of a zone. */
+.hint {
+  position: absolute; left: 8px; right: 8px; bottom: 10px;
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+}
+.hint svg { width: 28px; height: 28px; fill: rgba(255, 255, 255, 0.34); }
+
+/* Left half: steering, blue. */
+#steer { left: var(--edge-l); right: calc(50% + 5px); background: #123355; }
+body.steering #steer { background: #17477a; }
+
+/* Right half: pedals. Dull green at rest, bright green when accelerating, red when braking. */
+#pedal { left: calc(50% + 5px); right: var(--edge-r); background: #173b29; }
+body.accel #pedal { background: #1f9d52; }
+body.brake #pedal { background: #c93a2c; }
+#pedal .stop { display: none; }
+body.brake #pedal .stop { display: block; }
+body.brake #pedal .go { display: none; }
+body.accel #pedal .glyph, body.brake #pedal .glyph { fill: rgba(255, 255, 255, 0.4); }
+
+/* A missile is ready: the top of the right half turns amber. */
+#itemTint {
+  position: absolute; left: 0; right: 0; top: 0;
+  height: 40%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(#ffb300, #ffb300 62%, rgba(255, 179, 0, 0));
+  fill: #2a1c00;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+#itemTint .flick { width: 26px; height: 26px; opacity: 0.75; }
+#itemTint .fire { width: 54px; height: 54px; }
+body.item #itemTint { opacity: 1; }
+
+/* Where the thumb is. Each mark sits at its zone's corner and the script moves it. */
+.mark {
+  position: absolute; left: 0; top: 0;
+  width: 0; height: 0;
+  opacity: 0;
+  transition: opacity 80ms;
+  will-change: transform;
+}
+.mark i { position: absolute; display: block; }
+body.steering #steerMark, body.pedalling #pedalMark { opacity: 1; }
+/* Steering: a rail as long as lock to lock, a tick at its centre, a knob under the thumb. */
+#steerMark .rail {
+  left: calc(-1 * var(--lock)); width: calc(2 * var(--lock));
+  top: -4px; height: 8px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.3);
+}
+#steerMark .hub {
+  left: -2px; top: -22px;
+  width: 4px; height: 44px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.6);
+}
+.mark .knob {
+  left: -34px; top: -34px;
+  width: 68px; height: 68px;
+  border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, 0.9);
+  background: rgba(255, 255, 255, 0.16);
+  will-change: transform;
+}
+/* Pedals: a ring where the thumb landed, a line at the depth where braking starts. */
+#pedalMark .ring {
+  left: -10px; top: -10px;
+  width: 20px; height: 20px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.5);
+}
+#pedalMark .line {
+  left: -70px; width: 140px;
+  top: calc(var(--brake) - 2px); height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.45);
+}
+
+/* Short washes of white: fired, button taken. The script puts "flash" on an element for each
+   gesture and takes it off after FlashMs (400 ms), so every animation on .flash must be shorter. */
+.wash {
+  position: absolute; left: 0; top: 0; right: 0; bottom: 0;
+  background: #fff;
+  opacity: 0;
+}
+.flash.wash, .flash > .wash { animation: wash 220ms ease-out; }
+@keyframes wash { from { opacity: 0.85; } to { opacity: 0; } }
+
+/* Respawn: only there while the game offers it. */
+#respawn {
+  position: absolute;
+  left: calc(var(--edge-l) + 118px);
+  right: var(--edge-r);
+  top: var(--edge-t);
+  height: 58px;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 18px;
+  background: #ff7a1a;
+  fill: #fff;
+  touch-action: none;
+  animation: beckon 700ms ease-in-out infinite alternate;
+}
+body.respawn #respawn { display: flex; }
+body.respawn #tag { display: none; }
+#respawn svg { width: 40px; height: 40px; }
+#respawn.flash { animation: taken 220ms ease-out; }
+@keyframes beckon { from { background: #ff7a1a; } to { background: #ffb347; } }
+@keyframes taken { from { background: #fff; } to { background: #ff7a1a; } }
+
+/* Top left corner: pause, and next to it the settings. */
+.corner {
+  position: absolute;
+  top: calc(var(--edge-t) + 6px);
+  width: 46px; height: 46px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.12);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+}
+.corner svg { width: 24px; height: 24px; fill: rgba(255, 255, 255, 0.75); }
+#pause { left: calc(var(--edge-l) + 6px); }
+#gear { left: calc(var(--edge-l) + 60px); background: rgba(255, 255, 255, 0.07); }
+#gear svg { fill: rgba(255, 255, 255, 0.5); }
+.corner.flash { animation: press 260ms ease-out; }
+@keyframes press { from { background: rgba(255, 255, 255, 0.85); } to { background: rgba(255, 255, 255, 0.12); } }
+
+#tag {
+  position: absolute;
+  right: calc(var(--edge-r) + 12px);
+  top: calc(var(--edge-t) + 8px);
+  max-width: 40%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.5);
+  pointer-events: none;
+}
+
+/* Menu: one big pad to swipe and tap, a wide Back along the bottom. */
+#menuPad {
+  left: var(--edge-l);
+  right: var(--edge-r);
+  bottom: calc(var(--edge-b) + 26% + 10px);
+  background: #1b2430;
+}
+#back {
+  position: absolute;
+  left: var(--edge-l);
+  right: var(--edge-r);
+  bottom: var(--edge-b);
+  height: 26%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 18px;
+  background: #3a2a52;
+  fill: rgba(255, 255, 255, 0.8);
+  touch-action: none;
+}
+#back svg { width: 48px; height: 48px; max-height: 80%; }
+#back.held { background: #6a4aa0; }
+#back.flash { animation: backPress 260ms ease-out; }
+@keyframes backPress { from { background: #b9a1e6; } to { background: #3a2a52; } }
+
+/* What the pad understood: an arrow for a swipe, a ring for a tap. */
+#swipeAck {
+  position: absolute; left: 50%; top: 50%;
+  width: 96px; height: 96px;
+  margin: -48px 0 0 -48px;
+  fill: #fff;
+  opacity: 0;
+}
+#swipeAck[data-dir="up"] { --turn: 0deg; }
+#swipeAck[data-dir="right"] { --turn: 90deg; }
+#swipeAck[data-dir="down"] { --turn: 180deg; }
+#swipeAck[data-dir="left"] { --turn: 270deg; }
+#swipeAck.flash { animation: arrow 300ms ease-out; }
+@keyframes arrow {
+  from { opacity: 0.9; transform: rotate(var(--turn, 0deg)) translateY(10px); }
+  to { opacity: 0; transform: rotate(var(--turn, 0deg)) translateY(-26px); }
+}
+#tapAck {
+  position: absolute; left: 0; top: 0;
+  width: 0; height: 0;
+  opacity: 0;
+}
+#tapAck::after {
+  content: "";
+  position: absolute; left: -36px; top: -36px;
+  width: 72px; height: 72px;
+  border-radius: 50%;
+  border: 4px solid #fff;
+}
+#tapAck.flash { animation: ring 300ms ease-out; }
+@keyframes ring { from { opacity: 0.9; } to { opacity: 0; } }
+#tapAck.flash::after { animation: grow 300ms ease-out; }
+@keyframes grow { from { transform: scale(0.4); } to { transform: scale(1.25); } }
+
+/* ---------- cards: settings, connection, full ---------- */
+
+.card {
+  max-width: 440px;
+  width: calc(100% - 40px);
+  padding: 16px;
+  border-radius: 18px;
+  background: #18212c;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  text-align: center;
+}
+.card h2 { margin: 0; font-size: 22px; }
+.card p { margin: 0; opacity: 0.7; }
+.card .toggle { flex: none; background: #0f161f; }
+.cardRow { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; }
+.plain, .solid {
+  min-height: 46px;
+  padding: 0 18px;
+  border-radius: 12px;
+  font-size: 16px;
+  font-weight: 600;
+}
+.plain { background: #26323f; }
+.solid { background: #1faa55; color: #fff; flex: 1 1 auto; }
+
+#settings { z-index: 20; background: rgba(5, 8, 12, 0.72); }
+body[data-screen="play"].settings-open #settings { display: flex; }
+#fullscreen { display: none; }
+body.can-fullscreen #fullscreen { display: inline-block; }
+
+/* The overlay lets touches through; only its button takes them. */
+#link { z-index: 30; background: rgba(5, 8, 12, 0.78); pointer-events: none; }
+#link .card { width: auto; min-width: 240px; align-items: center; }
+#link button { pointer-events: auto; }
+body[data-link="connecting"] #link, body[data-link="lost"] #link { display: flex; }
+.spinner {
+  width: 34px; height: 34px;
+  border-radius: 50%;
+  border: 4px solid rgba(255, 255, 255, 0.2);
+  border-top-color: #fff;
+  animation: spin 900ms linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+#full { align-items: center; justify-content: center; padding: var(--edge-t) var(--edge-r) var(--edge-b) var(--edge-l); }
+
+/* ---------- portrait ---------- */
+
+#rotate { z-index: 40; background: #0b0f14; gap: 22px; font-size: 20px; font-weight: 600; text-align: center; padding: 20px; }
+.phone {
+  width: 54px; height: 96px;
+  border: 4px solid #e8eef5;
+  border-radius: 12px;
+  animation: turn 1800ms ease-in-out infinite;
+}
+@keyframes turn { 0%, 25% { transform: rotate(0deg); } 60%, 100% { transform: rotate(-90deg); } }
+@media (orientation: portrait) {
+  body[data-screen="play"] #rotate { display: flex; }
+}
+
+/* Low phones in landscape: the connect screen has little height, less still with the keyboard up. */
+@media (orientation: landscape) and (max-height: 430px) {
+  #connect h1 { font-size: 20px; margin-bottom: 6px; }
+  #name, #join { height: 52px; }
+  .options { margin-top: 10px; }
+  .toggle { min-height: 46px; }
+  .note { margin-top: 8px; }
+}

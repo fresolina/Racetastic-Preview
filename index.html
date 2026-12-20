@@ -14,9 +14,15 @@
     .card { margin-top: 28px; padding: 24px; border-radius: 14px; background: rgba(30, 36, 50, 0.9); border: 1px solid rgba(255, 255, 255, 0.08); }
     .latest { display: inline-block; margin: 8px 0 24px; padding: 12px 20px; border-radius: 8px; background: #e8b04b; color: #1c1406; font-weight: 700; text-decoration: none; }
     ul { list-style: none; padding: 0; margin: 0; }
-    li + li { margin-top: 12px; }
     a.version-link { color: #86aeff; text-decoration: none; font-weight: 600; }
     a.version-link:hover { text-decoration: underline; }
+    li + li { margin-top: 20px; }
+    details { margin-top: 6px; }
+    summary { cursor: pointer; color: #97a0af; font-size: 0.95rem; }
+    .notes { padding: 4px 0 0 18px; color: #c9d0dc; font-size: 0.95rem; line-height: 1.5; }
+    .notes h3 { margin: 12px 0 4px; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; color: #e8b04b; }
+    .notes ul { list-style: disc; padding-left: 20px; }
+    .notes li + li { margin-top: 2px; }
   </style>
 </head>
 <body>
@@ -27,8 +33,50 @@
     <section class="card">
       <h2>Builds</h2>
       <ul>
-        <li><a class="version-link" href="versions/1.1.0/">1.1.0  2026-12-20 (2456ab69)</a></li>
-        <li><a class="version-link" href="versions/1.0.0/">1.0.0  2026-12-20 (629dd076)</a></li>
+        <li><a class="version-link" href="versions/1.1.1/">1.1.1  2026-12-20 (e5cb5863)</a>
+          <details open><summary>What's new</summary><div class="notes">
+<h3>Bug Fixes</h3>
+<ul>
+<li>the web build shows no empty QR code, and has clean shadows and an installable page</li>
+</ul>
+<h3>Changed</h3>
+<ul>
+<li>the preview page shows each release&#39;s notes</li>
+<li>the release notes have a section for changes</li>
+<li>the web build uses WebGPU, and the starter kit&#39;s web page and settings</li>
+</ul>
+          </div></details>
+        </li>
+        <li><a class="version-link" href="versions/1.1.0/">1.1.0  2026-12-20 (2456ab69)</a>
+          <details><summary>What's new</summary><div class="notes">
+<h3>Features</h3>
+<ul>
+<li>a held pickup is shown as a model on the kart</li>
+<li>a missed checkpoint is shown on the race screen and the minimap</li>
+<li>a question-mark pickup box, with a draw and a puff when the weapon appears</li>
+<li>a second car, the rally car</li>
+<li>a second track, Dunes, and pictures of the tracks from the air</li>
+<li>checkpoint arches, short cuts and tyre walls on both tracks</li>
+<li>controller icons in the lobby, and one controller steers the menus</li>
+<li>each track plays its own music</li>
+<li>missiles fly straight, as fired</li>
+<li>the ice missile freezes the kart it hits in a block of ice</li>
+</ul>
+<h3>Bug Fixes</h3>
+<ul>
+<li>turbo pads are visible</li>
+<li>web builds load on GitHub Pages</li>
+</ul>
+          </div></details>
+        </li>
+        <li><a class="version-link" href="versions/1.0.0/">1.0.0  2026-12-20 (629dd076)</a>
+          <details><summary>What's new</summary><div class="notes">
+<h3>Features</h3>
+<ul>
+<li>the Racetastic MVP: phone-controlled kart racing with split screen</li>
+</ul>
+          </div></details>
+        </li>
       </ul>
     </section>
   </main>
