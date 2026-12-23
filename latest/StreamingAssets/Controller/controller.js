@@ -6,8 +6,10 @@
  * frames. The protocol and the controls are described in Docs/Plans/phone-controller.md; the
  * game's server is written from the same document, so the constants below must not drift.
  *
- * The page is plain http (not a secure context), so it uses no service worker, wake lock,
- * motion sensors or crypto.randomUUID. Written as ES5 so that old iPhones run it.
+ * The page is served over plain http, and on the same port over https with the game's own
+ * certificate. Players start on http, which warns of nothing, so the page uses no service worker,
+ * wake lock or crypto.randomUUID. Only tilt steering needs the secure page, as browsers keep the
+ * motion sensors from any other. Written as ES5 so that old iPhones run it.
  */
 (function () {
   'use strict';
@@ -22,7 +24,7 @@
   //   2 u16 sequence number       4 u32 this phone's clock, ms
   //   8 u16 buttons              10 i8  left stick X, -127 left .. 127 right
   //  11 i8  left stick Y, -127 down .. 127 up
-  //  12 u8  left trigger (brake) 13 u8  right trigger (accelerate)
+  //  12 u8  left trigger (handbrake)  13 u8  right trigger (accelerate)
   var InputFrameType = 1;
   var InputFrameBytes = 14;
   var StickMax = 127;
@@ -77,24 +79,32 @@
   var SteerDeadZone = 0.06;
   // Above 1 makes the middle of the range gentler than a straight ramp, for small corrections.
   var SteerExponent = 1.4;
-  // Pedals: sliding this far down from where the thumb landed brakes. Sliding up moves that
-  // starting point up with the thumb, and sliding further down drags it along, so the brake is
+  // Pedals: sliding this far down from where the thumb landed pulls the handbrake. Sliding up moves
+  // that starting point up with the thumb, and sliding further down drags it along, so the handbrake is
   // always this far below the highest point and lets go after BrakeReleaseMm back up.
   var BrakeSlideMm = 8;
   var BrakeReleaseMm = 3;
   // Fire: an upward move at least this fast, over at least this distance, within this time.
-  // Only travel above the pedals' starting point counts, so coming back up from the brake is
+  // Only travel above the pedals' starting point counts, so coming back up from the handbrake is
   // not a flick.
   var FlickSpeedMmPerS = 200;
   var FlickMinTravelMm = 6;
   var FlickWindowMs = 100;
-  // No second flick this soon after one, and none this soon after letting go of the brake.
+  // No second flick this soon after one, and none this soon after letting go of the handbrake.
   var FlickRearmMs = 250;
   var FlickAfterBrakeMs = 200;
   // Menu: moving this far is a swipe (one step per touch); lifting before that is a tap.
   var SwipeMm = 6;
   // The corner buttons act on lifting the thumb, and only if it has not wandered further than this.
   var ButtonSlopMm = 8;
+  // A thumb on the picker's grid taps one only if it never moved further than this; else it scrolls.
+  var TileSlopMm = 2.5;
+  // Landing on the grid this soon after it last moved stops it, and taps nothing.
+  var GridRestMs = 120;
+  // This much of the row above and below the one in view stays on screen.
+  var GridMarginPx = 22;
+  // The outer parts of the big picture, where the arrows are: a tap there steps one along.
+  var ArrowWidth = 0.28;
 
   // CSS says 96 px per inch (3.78 px per mm), and the page measures that from a 100mm box. A
   // phone, though, lays a page out at about 160 px per real inch (iPhones 152 to 163, Android
@@ -103,12 +113,62 @@
   var CssMmPerThumbMm = 1.64;
   var FallbackPxPerCssMm = 96 / 25.4;
 
+  /* ===== The control methods ===== */
+
+  // What the controller menu offers. Each is one way to give the same steering, pedals and fire.
+  var SlideTip = ' Steer with the handbrake on to slide round a tight turn.';
+  var Methods = {
+    thumbs: { name: 'Two thumbs', how: 'Left thumb slides to steer. Right thumb holds to drive: slide down for the handbrake, flick up to fire.' + SlideTip },
+    tilt: { name: 'Tilt', how: 'Turn the phone like a wheel. Right thumb drives, left thumb is the handbrake, flick the right one up to fire.' + SlideTip },
+    buttons: { name: 'Buttons', how: 'Hold an arrow on the left half to steer. On the right: handbrake, go, and fire along the top.' + SlideTip },
+    one: { name: 'One thumb', how: 'One thumb anywhere: hold to drive, slide sideways to steer, down for the handbrake, flick up to fire.' + SlideTip }
+  };
+  var DefaultMethod = 'thumbs';
+  // How sharply steering answers: the thumb travel, tilt and time to full lock are divided by this.
+  var Sensitivities = { low: 0.7, normal: 1, high: 1.45 };
+
+  // Tilt: full lock with the phone turned this far from level.
+  var TiltLockDeg = 28;
+  // Shaking hands and bumps are smoothed over about this long; longer feels sluggish.
+  var TiltSmoothMs = 50;
+  // The player's own idea of level may be off by at most this much.
+  var TiltMaxCentreDeg = 40;
+  // No reading this long after asking means that there will be none.
+  var TiltPatienceMs = 2000;
+
+  // Buttons: a press starts at this much steering and reaches full lock after this long, so that a
+  // tap is a small correction. Letting go, or changing sides, goes faster.
+  var ButtonSteerStart = 0.35;
+  var ButtonSteerMs = 220;
+  var ButtonCentreMs = 90;
+  // The right half: this much of its height, from the top, fires; of its width, from the left, is the
+  // handbrake.
+  var ButtonFireHeight = 0.36;
+  var ButtonBrakeWidth = 0.4;
+
+  /* ===== The picker's pictures ===== */
+
+  // Few at a time: the game's little server has all the phones to serve, and their controls go first.
+  var MaxPictureLoads = 2;
+  var PictureTimeoutMs = 10000;
+  // The game makes the pictures in its menus, one after the other, so one may not be there yet. Then
+  // that one is asked for again, each time a little later, with a short pause after every miss.
+  var PictureRetryMinMs = 1000;
+  var PictureRetryMaxMs = 6000;
+  var PictureRetryGrowth = 1.5;
+  var PictureMissPauseMs = 250;
+  // A car's ratings go from 1 to this; 0 is unknown.
+  var MaxRating = 5;
+  var MaxLaps = 99;
+
   /* ===== Feedback ===== */
 
   var TickBuzzMs = 8;
   var FireBuzz = [25];
   var ItemBuzz = [40, 60, 40];
   var RespawnBuzz = [90, 70, 90];
+  // Played as the handbrake comes on, so that the thumb knows without a look.
+  var HandbrakeBuzz = [18, 35, 18];
   var MaxBuzzEntries = 16;
   var MaxBuzzMs = 5000;
   // Sounds for phones that cannot vibrate: [frequency Hz, length ms, loudness 0..1] in turn.
@@ -116,7 +176,8 @@
     tick: [[900, 16, 0.035]],
     fire: [[1400, 50, 0.06]],
     item: [[880, 60, 0.06], [1320, 90, 0.06]],
-    respawn: [[660, 90, 0.06], [660, 90, 0.06]]
+    respawn: [[660, 90, 0.06], [660, 90, 0.06]],
+    handbrake: [[520, 40, 0.06], [390, 60, 0.06]]
   };
   var VoiceGapMs = 30;
   // The game's own buzzes become a low note per "on" time.
@@ -222,6 +283,25 @@
     };
   }
 
+  // How far the phone is turned like a steering wheel, in degrees, right positive, from gravity as
+  // the phone measures it (x to the right and y to the top of the phone held upright, pointing up
+  // when at rest) and how far its screen is turned. Measured as the slope of the screen's long
+  // side, so it works with the phone upright, lying flat and anything between.
+  function tiltDegrees(gravity, screenAngle) {
+    var size = Math.sqrt(gravity.x * gravity.x + gravity.y * gravity.y + gravity.z * gravity.z);
+    if (!(size > 0)) {
+      return 0;
+    }
+    var right;   // gravity along the screen's right-hand side
+    switch (((Math.round(screenAngle) % 360) + 360) % 360) {
+      case 90: right = -gravity.y; break;
+      case 180: right = -gravity.x; break;
+      case 270: right = gravity.y; break;
+      default: right = gravity.x; break;
+    }
+    return -Math.asin(clamp(right / size, -1, 1)) * 180 / Math.PI;
+  }
+
   function sameInput(a, b) {
     return a.buttons === b.buttons && a.x === b.x && a.y === b.y && a.lt === b.lt && a.rt === b.rt;
   }
@@ -261,21 +341,38 @@
   var isAndroid = /Android/.test(userAgent);
   var canVibrate = typeof navigator.vibrate === 'function';
 
+  function choice(options, value, fallback) {
+    return Object.prototype.hasOwnProperty.call(options, value) ? value : fallback;
+  }
+
   var state = {
     screen: 'connect',      // 'connect', 'play' or 'full'
     link: 'idle',           // 'idle', 'connecting' (never joined yet), 'open' or 'lost'
-    layout: 'menu',         // 'menu' or 'drive', as the game last asked
+    layout: 'menu',         // 'menu', 'drive', 'cars' or 'tracks', as the game last asked
     player: 0,              // from 1, as the game numbered this phone
     name: DefaultName,
     item: false,            // the player holds a pickup
     respawn: false,         // the game offers a respawn
+    // What the player chooses from; see newList.
+    cars: newList('cars'),
+    tracks: newList('tracks'),
+    pickNo: 0,              // how many picks were sent on this connection, of both lists together
     autoAccel: load('autoAccel', '0') === '1',
     feedback: load('feedback', '1') !== '0',
+    method: DefaultMethod,  // the control method chosen; see method() for the one in use
+    sensitivity: choice(Sensitivities, load('sensitivity', 'normal'), 'normal'),
+    // Whether the browser gives this page the motion sensors at all.
+    secure: typeof window.isSecureContext === 'boolean' ? window.isSecureContext : location.protocol === 'https:',
+    askSecure: false,       // the player wants tilt, and must first go to the secure page
+    tiltBefore: false,      // on the plain page: this phone has steered by tilt before
+    motion: 'off',          // 'off', 'waiting' (for a first reading), 'live', 'refused' or 'none'
+    failures: 0,            // connections in a row that never got to a welcome
     settingsOpen: false,
     portrait: false,
     // Counters: render() replays an effect when its counter moved.
-    fx: { fire: 0, respawn: 0, pause: 0, back: 0, tap: 0, swipe: 0 },
+    fx: { fire: 0, respawn: 0, pause: 0, back: 0, tap: 0, swipe: 0, choose: 0, step: 0 },
     swipeDir: 'up',
+    stepDir: 'right',       // the side from which the new one in view comes in
     tapX: 0,
     tapY: 0
   };
@@ -291,7 +388,7 @@
   var heldButtons = 0;      // bits of buttons a thumb is on right now
 
   var el = {};
-  var zoneBox = { steer: null, pedal: null, menu: null };
+  var zoneBox = { steer: null, pedal: null, menu: null, view: null };
 
   /* ===== Buttons that are tapped: pulses ===== */
 
@@ -375,10 +472,141 @@
     }
   }
 
+  /* ===== Tilt ===== */
+
+  var tilt = { x: 0, y: 0, z: 0, at: 0, degrees: 0, centre: 0, timer: 0 };
+
+  function screenAngle() {
+    // The older property where there is one: phones have it, and it has always meant the same.
+    if (typeof window.orientation === 'number') {
+      return window.orientation;
+    }
+    var orientation = window.screen && window.screen.orientation;
+    return orientation && typeof orientation.angle === 'number' ? orientation.angle : 0;
+  }
+
+  function onMotion(event) {
+    var g = event.accelerationIncludingGravity;
+    if (!g || typeof g.x !== 'number' || typeof g.y !== 'number' || typeof g.z !== 'number') {
+      return;   // a device without the sensor sends one empty reading
+    }
+    var time = now();
+    var sign = isIPhone ? -1 : 1;   // iPhones have every axis the other way round
+    var first = state.motion !== 'live';
+    var share = first ? 1 : 1 - Math.exp(-(time - tilt.at) / TiltSmoothMs);
+    tilt.at = time;
+    tilt.x += (sign * g.x - tilt.x) * share;
+    tilt.y += (sign * g.y - tilt.y) * share;
+    tilt.z += (sign * g.z - tilt.z) * share;
+    tilt.degrees = tiltDegrees(tilt, screenAngle());
+    if (first) {
+      clearTimeout(tilt.timer);
+      dropTouches();   // the halves of the screen change their meaning now
+      state.motion = 'live';
+      changed();
+      return;
+    }
+    // Only drawn: the steady beat of frames, 60 a second, carries it to the game.
+    render();
+  }
+
+  function noMotion(why) {
+    if (state.motion === 'waiting') {
+      stopMotion();
+      state.motion = why;
+      render();
+    }
+  }
+
+  function stopMotion() {
+    clearTimeout(tilt.timer);
+    window.removeEventListener('devicemotion', onMotion);
+    state.motion = 'off';
+  }
+
+  // Must be called from a tap: an iPhone asks the player for permission, and only then.
+  function startMotion() {
+    if (state.motion === 'live' || state.motion === 'waiting') {
+      return;
+    }
+    state.motion = 'waiting';
+    var listen = function () {
+      if (state.motion === 'waiting') {
+        window.addEventListener('devicemotion', onMotion);
+        clearTimeout(tilt.timer);
+        tilt.timer = setTimeout(function () {
+          noMotion('none');
+        }, TiltPatienceMs);
+      }
+    };
+    var refused = function () {
+      noMotion('refused');
+    };
+    var Motion = window.DeviceMotionEvent;
+    if (Motion && typeof Motion.requestPermission === 'function') {
+      try {
+        Motion.requestPermission().then(function (answer) {
+          if (answer === 'granted') {
+            listen();
+          } else {
+            refused();
+          }
+        }, refused);
+      } catch (e) {
+        refused();
+      }
+      return;
+    }
+    listen();
+  }
+
+  function tiltSteer() {
+    return shapeSteer((tilt.degrees - tilt.centre) * Sensitivities[state.sensitivity] / TiltLockDeg);
+  }
+
   /* ===== Reading the controls ===== */
 
   function last(list) {
     return list.length ? list[list.length - 1] : null;
+  }
+
+  // The control method in use. Without motion readings tilt would leave the player unable to
+  // steer, so until they come (and if they never do) the two thumbs steer.
+  function method() {
+    return state.method === 'tilt' && state.motion !== 'live' ? 'thumbs' : state.method;
+  }
+
+  function steerLockPx() {
+    return SteerLockMm * unit / Sensitivities[state.sensitivity];
+  }
+
+  // The steering of the buttons method, moving towards the button that is held (-1, 0 or 1).
+  var buttonSteer = { value: 0, at: 0 };
+
+  function stepButtonSteer(target, time) {
+    var passed = time - buttonSteer.at;
+    buttonSteer.at = time;
+    var value = buttonSteer.value;
+    if (target !== 0 && value * target < ButtonSteerStart) {
+      value = target * ButtonSteerStart;   // a new press, or the other side
+    } else if (target !== 0) {
+      var rise = (1 - ButtonSteerStart) * passed * Sensitivities[state.sensitivity] / ButtonSteerMs;
+      value = target * Math.min(1, Math.abs(value) + rise);
+    } else {
+      value = (value < 0 ? -1 : 1) * Math.max(0, Math.abs(value) - passed / ButtonCentreMs);
+    }
+    buttonSteer.value = value;
+    return value;
+  }
+
+  // The pedal touch in charge: the newest, but a thumb on the fire button only when it is the only one.
+  function newestPedal() {
+    for (var i = pedalTouches.length - 1; i >= 0; i--) {
+      if (!pedalTouches[i].firing) {
+        return pedalTouches[i];
+      }
+    }
+    return last(pedalTouches);
   }
 
   // The pads only count while the controller is up, held sideways and nothing covers it.
@@ -388,18 +616,40 @@
 
   // What the drive layout asks for right now: the touches in charge, steering -1..1 and the pedals.
   function driveNow() {
-    var result = { steerTouch: null, pedalTouch: null, steer: 0, accel: false, brake: false };
+    var result = { steerTouch: null, pedalTouch: null, steer: 0, side: 0, accel: false, brake: false };
     if (!padLive() || state.layout !== 'drive') {
+      buttonSteer.value = 0;
       return result;
     }
     var s = last(steerTouches);
-    var p = last(pedalTouches);
+    var p = newestPedal();
     result.steerTouch = s;
     result.pedalTouch = p;
-    if (s) {
-      result.steer = shapeSteer((s.x - s.centre) / (SteerLockMm * unit));
-    }
     result.brake = !!(p && p.braking);
+    switch (method()) {
+      case 'tilt':
+        result.steer = tiltSteer();
+        result.brake = result.brake || !!s;   // the left half is the handbrake
+        break;
+      case 'buttons':
+        // Which button is under the thumb now, so that it can roll from one to the other.
+        if (s && zoneBox.steer) {
+          result.side = s.x < zoneBox.steer.left + zoneBox.steer.width / 2 ? -1 : 1;
+        }
+        result.steer = stepButtonSteer(result.side, now());
+        break;
+      case 'one':
+        if (p) {
+          result.steer = shapeSteer((p.x - p.centre) / steerLockPx());
+        }
+        break;
+      default:
+        if (s) {
+          result.steer = shapeSteer((s.x - s.centre) / steerLockPx());
+        }
+        break;
+    }
+    // A thumb on the fire button counts as driving: it came from the accelerator and goes back there.
     result.accel = !result.brake && (!!p || state.autoAccel);
     return result;
   }
@@ -579,6 +829,7 @@
   // The connection is gone (or never came): try again, each time a little later.
   function dropped() {
     closeSocket();
+    state.failures++;
     if (state.screen !== 'play') {
       return;
     }
@@ -627,6 +878,7 @@
       case 'welcome':
         state.link = 'open';
         everWelcomed = true;
+        state.failures = 0;
         retryMs = RetryMinMs;
         state.player = typeof message.player === 'number' ? message.player : 0;
         if (typeof message.name === 'string' && message.name) {
@@ -635,6 +887,11 @@
         // The game says again what the player holds; until then, nothing.
         state.item = false;
         state.respawn = false;
+        state.pickNo = 0;
+        state.cars.round = state.tracks.round = 0;
+        state.cars.pickNo = state.tracks.pickNo = 0;
+        state.tracks.votes = [];
+        state.tracks.winner = -1;
         setLayout(message.layout);
         kick();
         break;
@@ -657,6 +914,18 @@
           state.respawn = message.respawn;
         }
         break;
+      case 'cars':
+        setItems(state.cars, message.cars);
+        break;
+      case 'tracks':
+        setItems(state.tracks, message.tracks);
+        break;
+      case 'votes':
+        takeVotes(message);
+        break;
+      case 'pick':
+        takePick(message);
+        break;
       case 'vibrate':
         buzz(cleanPattern(message.pattern), 'game');
         return;
@@ -677,13 +946,388 @@
   // Returns whether the layout changed. Thumbs that are down do not carry over into the new
   // layout: a thumb on the accelerator must not choose a menu entry.
   function setLayout(name) {
-    var layout = name === 'drive' ? 'drive' : 'menu';
+    var layout = name === 'drive' || name === 'cars' || name === 'tracks' ? name : 'menu';
     if (layout === state.layout) {
       return false;
     }
     dropTouches();
     state.layout = layout;
+    gridMoves++;
     return true;
+  }
+
+  /* ===== Choosing from a list: a car, or the track to vote for =====
+     One picker for both: the one in view on the left, all of them in a grid on the right. The phone
+     shows what it holds and tells the game of every change at once, without waiting for an answer. What
+     the game says is the truth, and is taken over whatever the phone showed. */
+
+  var pictureLoads = 0;     // being fetched now, or pausing after a miss
+  var pictureTimer = 0;
+  var gridMoves = 0;        // counts the times the one in view must be drawn, and brought on screen, again
+
+  // A list of what the player chooses from, and all that belongs to it. Its name is that of the layout
+  // that shows it, and of the messages about it.
+  function newList(name) {
+    return {
+      name: name,
+      items: [],            // what there is to choose from, as cleanItem gives them
+      index: 0,             // the one in view
+      ready: false,         // the player has chosen it, or voted for it
+      round: 0,             // which selection this is, as the game counts them; 0 until it says
+      pickNo: 0,            // the number of the newest pick sent from this list on this connection
+      votes: [],            // how many players voted for each; the game counts them for tracks only
+      winner: -1,           // the one that won the vote, while the game shows it
+      grid: null,           // the element that scrolls
+      tiles: [],            // the grid's elements, one per item
+      movedAt: -1e9,        // when the grid last scrolled
+      pictures: {}          // by address: { url (an object URL), loading, waitMs, after, dropped }
+    };
+  }
+
+  // The list on screen; null in the other layouts.
+  function shownList() {
+    return state.layout === 'cars' ? state.cars : state.layout === 'tracks' ? state.tracks : null;
+  }
+
+  function hasWinner(list) {
+    return !!list && list.winner >= 0;
+  }
+
+  // The one in the big picture: the winner once there is one, whatever the player had in view.
+  function inView(list) {
+    return hasWinner(list) ? list.winner : list.index;
+  }
+
+  function cleanItem(raw) {
+    var item = raw || {};
+    var whole = function (value, most) {
+      return clamp(Math.round(Number(value)) || 0, 0, most);
+    };
+    return {
+      name: typeof item.n === 'string' ? item.n : '',
+      picture: typeof item.p === 'string' ? item.p : '',
+      speed: whole(item.s, MaxRating),
+      acceleration: whole(item.a, MaxRating),
+      handling: whole(item.h, MaxRating),
+      laps: whole(item.l, MaxLaps)
+    };
+  }
+
+  function setItems(list, raw) {
+    var items = [];
+    var i;
+    if (raw && typeof raw.length === 'number') {
+      for (i = 0; i < raw.length; i++) {
+        items.push(cleanItem(raw[i]));   // a broken one keeps its place, as the game counts by it
+      }
+    }
+    // The game says them again after every reconnecting: then the grid stays as the player scrolled it.
+    if (JSON.stringify(items) === JSON.stringify(list.items)) {
+      return;
+    }
+    if (list === shownList()) {
+      dropTouches();
+    }
+    list.items = items;
+    list.round = 0;   // the game says next which of these the player holds
+    list.index = clamp(list.index, 0, Math.max(0, items.length - 1));
+    list.votes = [];
+    list.winner = -1;
+
+    var kept = {};
+    for (i = 0; i < items.length; i++) {
+      var address = items[i].picture;
+      if (address && !kept[address]) {
+        kept[address] = list.pictures[address] ||
+          { url: '', loading: false, waitMs: PictureRetryMinMs, after: 0, dropped: false };
+      }
+    }
+    for (var old in list.pictures) {
+      if (Object.prototype.hasOwnProperty.call(list.pictures, old) && !kept[old]) {
+        list.pictures[old].dropped = true;
+        if (list.pictures[old].url) {
+          window.URL.revokeObjectURL(list.pictures[old].url);
+        }
+      }
+    }
+    list.pictures = kept;
+
+    list.tiles = [];
+    list.grid.textContent = '';
+    for (i = 0; i < items.length; i++) {
+      var tile = document.createElement('div');
+      tile.className = 'choice';
+      tile.setAttribute('data-index', i);
+      tile.setAttribute('role', 'button');
+      tile.setAttribute('aria-label', items[i].name);
+      var image = document.createElement('img');
+      image.alt = '';
+      image.draggable = false;
+      var name = document.createElement('span');
+      name.textContent = items[i].name;
+      var badge = el.pickVotes.cloneNode(true);
+      badge.removeAttribute('id');
+      tile.appendChild(image);
+      tile.appendChild(name);
+      tile.appendChild(badge);
+      list.grid.appendChild(tile);
+      list.tiles.push(tile);
+      showPicture(list, i, tile, image);
+    }
+    gridMoves++;
+  }
+
+  function takePick(message) {
+    var list = message.of === 'cars' ? state.cars : message.of === 'tracks' ? state.tracks : null;
+    if (!list || typeof message.round !== 'number' || typeof message.index !== 'number' ||
+        typeof message.ready !== 'boolean') {
+      return;
+    }
+    // Said before the game had heard the newest pick from this list, which crossed it on the way. The
+    // game answers that pick too if it does not take it, so going back now would only make the screen jump.
+    if (message.round === list.round && message.n < list.pickNo) {
+      return;
+    }
+    if (message.round !== list.round) {
+      list.votes = [];   // those were of another round; the game says the new ones after this
+      list.winner = -1;
+    }
+    list.round = message.round;
+    list.index = clamp(Math.round(message.index), 0, Math.max(0, list.items.length - 1));
+    list.ready = message.ready;
+  }
+
+  // How the vote for the track stands.
+  function takeVotes(message) {
+    var list = state.tracks;
+    var votes = [];
+    if (message.votes && typeof message.votes.length === 'number') {
+      for (var i = 0; i < list.items.length; i++) {
+        votes.push(Math.max(0, Math.round(Number(message.votes[i])) || 0));
+      }
+    }
+    var winner = typeof message.winner === 'number' && list.items[message.winner] ? message.winner : -1;
+    if (winner !== list.winner && list === shownList()) {
+      dropTouches();   // the buttons go, or come back, under the thumbs
+    }
+    list.votes = votes;
+    list.winner = winner;
+  }
+
+  // The player's own doing. Returns whether it counted: cut off from the game, before the game has said
+  // which round this is, or once a winner is there, nothing does.
+  function choose(list, index, ready) {
+    if (!canSend() || list.round === 0 || !list.items[index] || hasWinner(list)) {
+      return false;
+    }
+    list.index = index;
+    list.ready = ready;
+    list.pickNo = ++state.pickNo;
+    sendText({ t: 'pick', of: list.name, round: list.round, index: index, ready: ready, n: list.pickNo });
+    buzz(TickBuzzMs, 'tick');
+    return true;
+  }
+
+  // From is the side the new one comes in from.
+  function bringIntoView(list, index, from) {
+    if (!list.ready && choose(list, index, false)) {
+      state.stepDir = from;
+      state.fx.step++;
+    }
+  }
+
+  function stepPick(direction) {
+    var list = shownList();
+    var count = list.items.length;
+    if (count > 1) {
+      bringIntoView(list, (list.index + direction + count) % count, direction > 0 ? 'right' : 'left');
+    }
+  }
+
+  // Which one's tile this element is, or is in; -1 for the space between the tiles.
+  function tileOf(list, element) {
+    while (element && element !== list.grid) {
+      var index = element.getAttribute('data-index');
+      if (index !== null) {
+        return Number(index);
+      }
+      element = element.parentNode;
+    }
+    return -1;
+  }
+
+  // Whether a finger on this element may scroll the grid. While the winner is shown nothing scrolls.
+  function scrollsGrid(element) {
+    var list = shownList();
+    return !!list && !hasWinner(list) && list.grid.contains(element);
+  }
+
+  // Shows an item's picture if it has come; until then the holder shows a plain drawing.
+  function showPicture(list, index, holder, image) {
+    var item = list.items[index];
+    var picture = item && list.pictures[item.picture];
+    if (picture && picture.url) {
+      image.src = picture.url;
+      holder.classList.add('pictured');
+    } else {
+      holder.classList.remove('pictured');
+      image.removeAttribute('src');
+    }
+  }
+
+  // How far a tile is from what the grid shows, in pixels: 0 when on screen. The one in view comes
+  // before all of them.
+  function pictureRank(list, index) {
+    if (index === inView(list)) {
+      return -1;
+    }
+    var top = list.tiles[index].offsetTop - list.grid.scrollTop;
+    return Math.max(0, top - list.grid.clientHeight, -top - list.tiles[index].offsetHeight);
+  }
+
+  function picturesWanted() {
+    return shownList() !== null && state.screen === 'play' && state.link === 'open' && !document.hidden;
+  }
+
+  // Fetches the pictures that are missing, the most wanted ones first. Goes on by itself from one to
+  // the next for as long as the player is choosing.
+  function loadPictures() {
+    clearTimeout(pictureTimer);
+    var time = now();
+    var list = shownList();
+    while (picturesWanted() && pictureLoads < MaxPictureLoads) {
+      var best = null;
+      var bestRank = 0;
+      var next = Infinity;
+      for (var i = 0; i < list.items.length; i++) {
+        var address = list.items[i].picture;
+        var picture = list.pictures[address];
+        if (!picture || picture.url || picture.loading) {
+          continue;
+        }
+        if (picture.after > time) {
+          next = Math.min(next, picture.after);
+          continue;
+        }
+        var rank = pictureRank(list, i);
+        if (best === null || rank < bestRank) {
+          best = address;
+          bestRank = rank;
+        }
+      }
+      if (best === null) {
+        if (next < Infinity) {
+          pictureTimer = setTimeout(loadPictures, next - time + 1);
+        }
+        return;
+      }
+      fetchPicture(list, best, list.pictures[best]);
+    }
+  }
+
+  // As a blob rather than straight into the image elements: so a picture that is not made yet is told
+  // from a broken link, and one answer serves both the grid and the big picture while the page lives.
+  function fetchPicture(list, address, picture) {
+    var over = false;
+    var finish = function (blob) {
+      if (over) {
+        return;
+      }
+      over = true;
+      picture.loading = false;
+      if (!blob) {
+        picture.after = now() + picture.waitMs;
+        picture.waitMs = Math.min(PictureRetryMaxMs, picture.waitMs * PictureRetryGrowth);
+      } else if (!picture.dropped) {
+        picture.url = window.URL.createObjectURL(blob);
+        for (var i = 0; i < list.items.length; i++) {
+          if (list.items[i].picture === address) {
+            showPicture(list, i, list.tiles[i], list.tiles[i].firstChild);
+            if (list === shownList() && i === inView(list)) {
+              showPicture(list, i, el.pickView, el.pickPicture);
+            }
+          }
+        }
+      }
+      setTimeout(function () {
+        pictureLoads--;
+        loadPictures();
+      }, blob ? 0 : PictureMissPauseMs);
+    };
+    pictureLoads++;
+    picture.loading = true;
+    try {
+      var request = new window.XMLHttpRequest();
+      request.open('GET', address);
+      request.responseType = 'blob';
+      request.timeout = PictureTimeoutMs;
+      request.onload = function () {
+        finish(request.status === 200 && request.response && request.response.size > 0 ? request.response : null);
+      };
+      request.onerror = request.ontimeout = request.onabort = function () {
+        finish(null);
+      };
+      request.send();
+    } catch (e) {
+      finish(null);
+    }
+  }
+
+  function renderPicker() {
+    var list = shownList();
+    flag('winner', hasWinner(list));
+    if (!list) {
+      return;
+    }
+    var index = inView(list);
+    flag('ready', list.ready && !hasWinner(list));
+    flag('few', list.items.length <= 6);
+    put('pick.ready', list.ready, function (ready) {
+      el.choose.setAttribute('aria-pressed', ready ? 'true' : 'false');
+    });
+    put('pick.view', [gridMoves, index, hasWinner(list)].join(':'), function () {
+      var item = list.items[index] || cleanItem(null);
+      el.pickName.textContent = item.name;
+      el.carSpeed.setAttribute('data-level', item.speed);
+      el.carAcceleration.setAttribute('data-level', item.acceleration);
+      el.carHandling.setAttribute('data-level', item.handling);
+      el.trackLaps.textContent = item.laps || '';
+      el.trackLaps.parentNode.classList[item.laps ? 'add' : 'remove']('known');
+      showPicture(list, index, el.pickView, el.pickPicture);
+      for (var i = 0; i < list.tiles.length; i++) {
+        list.tiles[i].classList[i === index ? 'add' : 'remove']('on');
+      }
+      keepInGrid(list.grid, list.tiles[index]);
+    });
+    put('pick.votes', [gridMoves, index, list.votes.join(',')].join(':'), function () {
+      showVotes(el.pickVotes, list.votes[index]);
+      for (var i = 0; i < list.tiles.length; i++) {
+        showVotes(list.tiles[i].lastChild, list.votes[i]);
+      }
+    });
+    // Another one is in view, or loading may go on again.
+    put('pick.pictures', [gridMoves, index, picturesWanted()].join(':'), loadPictures);
+  }
+
+  // The badge holds a drawing and the number. Without votes there is none.
+  function showVotes(badge, votes) {
+    badge.lastChild.textContent = votes || '';
+    badge.classList[votes ? 'add' : 'remove']('some');
+  }
+
+  // Scrolls the grid as little as it takes to have the whole tile on screen, and a little of the next
+  // row, so that one sees where the grid goes on.
+  function keepInGrid(grid, tile) {
+    if (!tile) {
+      return;
+    }
+    var above = tile.offsetTop - grid.scrollTop - GridMarginPx;
+    var below = above + tile.offsetHeight + 2 * GridMarginPx - grid.clientHeight;
+    if (above < 0) {
+      grid.scrollTop += above;
+    } else if (below > 0) {
+      grid.scrollTop += below;
+    }
   }
 
   /* ===== Buzz and sound ===== */
@@ -877,6 +1521,7 @@
     zoneBox.steer = el.steer.getBoundingClientRect();
     zoneBox.pedal = el.pedal.getBoundingClientRect();
     zoneBox.menu = el.menuPad.getBoundingClientRect();
+    zoneBox.view = el.pickView.getBoundingClientRect();
   }
 
   function removeFrom(list, item) {
@@ -894,7 +1539,8 @@
     heldButtons = 0;
   }
 
-  function touchDown(role, pointer, x, y) {
+  // The target is what the finger landed on, inside the element that has the role.
+  function touchDown(role, pointer, x, y, target) {
     // Sound and the keep-awake video can stop when the page was in the background; a touch may
     // start them again.
     unlockFeedback();
@@ -907,14 +1553,19 @@
     if (!padLive()) {
       return;
     }
+    var list = shownList();
+    if (hasWinner(list) && role !== 'gear') {
+      return;   // the vote is over; only this phone's own menu still opens
+    }
     var inDrive = role === 'steer' || role === 'pedal' || role === 'respawn';
-    var inMenu = role === 'menu' || role === 'back';
-    if ((inDrive && state.layout !== 'drive') || (inMenu && state.layout !== 'menu')) {
+    var inPicker = role === 'view' || role === 'tile' || role === 'choose';
+    if ((inDrive && state.layout !== 'drive') || (role === 'menu' && state.layout !== 'menu') ||
+        (inPicker && !list) || (role === 'back' && state.layout === 'drive')) {
       return;
     }
     measureZones();
     var time = now();
-    var touch = { role: role, x0: x, y0: y, x: x, y: y };
+    var touch = { role: role, time: time, x0: x, y0: y, x: x, y: y };
     switch (role) {
       case 'steer':
         touch.centre = x;
@@ -923,11 +1574,20 @@
         break;
       case 'pedal':
         touch.anchor = y;
+        touch.centre = x;   // for the one thumb that steers as well
         touch.braking = false;
-        touch.trail = [{ time: time, y: y }];
+        touch.trail = [{ time: time, x: x, y: y }];
         touch.flickAfter = 0;
+        touch.firing = method() === 'buttons' && y < zoneBox.pedal.top + zoneBox.pedal.height * ButtonFireHeight;
         pedalTouches.push(touch);
-        buzz(TickBuzzMs, 'tick');
+        if (touch.firing) {
+          fire();
+        } else {
+          buzz(TickBuzzMs, 'tick');
+        }
+        if (method() === 'buttons') {
+          rollPedal(touch, x);
+        }
         break;
       case 'respawn':
         if (state.respawn) {
@@ -937,9 +1597,22 @@
         }
         break;
       case 'menu':
+      case 'view':
         touch.spent = false;
         break;
+      case 'tile':
+        touch.index = tileOf(list, target);
+        touch.spent = touch.index < 0 || time - list.movedAt < GridRestMs;
+        break;
       case 'back':
+        if (list && list.ready) {
+          // Only takes the choice back. The East button would reach the game after that, where it
+          // would mean leaving the selection.
+          if (choose(list, list.index, false)) {
+            state.fx.back++;
+          }
+          break;
+        }
         // Down for as long as the thumb is on it, and never shorter than a pulse.
         heldButtons |= 1 << Bit.East;
         pulse(Bit.East);
@@ -963,10 +1636,18 @@
         steerMove(touch, x);
         break;
       case 'pedal':
-        pedalMove(touch, y, now());
+        pedalMove(touch, x, y, now());
         break;
       case 'menu':
         menuMove(touch, x, y);
+        break;
+      case 'view':
+        viewMove(touch, x, y);
+        break;
+      case 'tile':
+        if (Math.max(Math.abs(x - touch.x0), Math.abs(y - touch.y0)) > TileSlopMm * unit) {
+          touch.spent = true;
+        }
         break;
       default:
         break;
@@ -982,6 +1663,7 @@
       return;
     }
     delete touches[pointer];
+    var list = shownList();   // a touch in the picker never outlives its list: a new layout drops them all
     var still = Math.max(Math.abs(x - touch.x0), Math.abs(y - touch.y0)) < ButtonSlopMm * unit;
     switch (touch.role) {
       case 'steer':
@@ -989,7 +1671,7 @@
         break;
       case 'pedal':
         if (!cancelled) {
-          pedalMove(touch, y, now());   // a flick often ends by lifting
+          pedalMove(touch, x, y, now());   // a flick often ends by lifting
         }
         removeFrom(pedalTouches, touch);
         break;
@@ -1000,6 +1682,22 @@
           state.tapX = x - zoneBox.menu.left;
           state.tapY = y - zoneBox.menu.top;
           buzz(TickBuzzMs, 'tick');
+        }
+        break;
+      case 'view':
+        if (!cancelled && !touch.spent) {
+          tapView(x);
+        }
+        break;
+      case 'tile':
+        // A browser that scrolls says "cancelled"; an old one goes on telling where the finger is.
+        if (!cancelled && !touch.spent && list.movedAt < touch.time && touch.index !== list.index) {
+          bringIntoView(list, touch.index, touch.index > list.index ? 'right' : 'left');
+        }
+        break;
+      case 'choose':
+        if (!cancelled && still && choose(list, list.index, !list.ready)) {
+          state.fx.choose++;
         }
         break;
       case 'back':
@@ -1014,8 +1712,7 @@
         break;
       case 'gear':
         if (!cancelled && still) {
-          dropTouches();
-          state.settingsOpen = true;
+          openSettings();
         }
         break;
       default:
@@ -1024,8 +1721,14 @@
     changed();
   }
 
+  function fire() {
+    pulse(Bit.West);
+    state.fx.fire++;
+    buzz(FireBuzz, 'fire');
+  }
+
   function steerMove(touch, x) {
-    var lock = SteerLockMm * unit;
+    var lock = steerLockPx();
     if (x - touch.centre > lock) {
       touch.centre = x - lock;
     } else if (x - touch.centre < -lock) {
@@ -1033,12 +1736,17 @@
     }
   }
 
-  function pedalMove(touch, y, time) {
+  function pedalMove(touch, x, y, time) {
+    if (method() === 'buttons') {
+      rollPedal(touch, x);   // there only the place of the thumb counts
+      return;
+    }
+    if (method() === 'one') {
+      steerMove(touch, x);
+    }
     // Screen y grows downwards. For the flick, only what happens above the starting point counts.
-    if (watchFlick(touch, Math.min(y, touch.anchor), time)) {
-      pulse(Bit.West);
-      state.fx.fire++;
-      buzz(FireBuzz, 'fire');
+    if (watchFlick(touch, x, Math.min(y, touch.anchor), time)) {
+      fire();
     }
     var below = (y - touch.anchor) / unit;
     if (!touch.braking && below >= BrakeSlideMm) {
@@ -1053,13 +1761,23 @@
         touch.trail.length = 0;
         touch.flickAfter = time + FlickAfterBrakeMs;
       }
-    } else if (below < 0) {
+    }
+    // Also as it lets go, for a quick thumb is far up by then, and the next pull counts from there.
+    if (!touch.braking && below < 0) {
       touch.anchor = y;
     }
   }
 
+  // Buttons: the thumb rolls between the handbrake and go. It lets go only a little past the line,
+  // or a thumb resting on the line would pull the handbrake, and buzz, again and again.
+  function rollPedal(touch, x) {
+    var line = zoneBox.pedal.left + zoneBox.pedal.width * ButtonBrakeWidth;
+    touch.braking = !touch.firing && x < line + (touch.braking ? BrakeReleaseMm * unit : 0);
+  }
+
   // Follows the thumb's last moments; true when it has just flicked upwards.
-  function watchFlick(touch, y, time) {
+  function watchFlick(touch, x, y, time) {
+    var steers = method() === 'one';
     var trail = touch.trail;
     if (touch.braking || time < touch.flickAfter) {
       trail.length = 0;
@@ -1076,13 +1794,15 @@
     for (var i = 0; i < trail.length; i++) {
       var travel = (trail[i].y - y) / unit;
       var seconds = Math.max(time - trail[i].time, 8) / 1000;
-      if (travel >= FlickMinTravelMm && travel / seconds >= FlickSpeedMmPerS) {
+      // A thumb that also steers must go more up than sideways, or a hasty turn would fire.
+      var aside = steers ? Math.abs(x - trail[i].x) / unit : 0;
+      if (travel >= FlickMinTravelMm && travel / seconds >= FlickSpeedMmPerS && travel > aside) {
         trail.length = 0;
         touch.flickAfter = time + FlickRearmMs;
         return true;
       }
     }
-    trail.push({ time: time, y: y });
+    trail.push({ time: time, x: x, y: y });
     return false;
   }
 
@@ -1105,6 +1825,28 @@
     }
     state.fx.swipe++;
     buzz(TickBuzzMs, 'tick');
+  }
+
+  // The picture moves like any on a phone: pushed to the left it makes way for the next one.
+  function viewMove(touch, x, y) {
+    var dx = x - touch.x0;
+    var dy = y - touch.y0;
+    if (touch.spent || Math.max(Math.abs(dx), Math.abs(dy)) < SwipeMm * unit) {
+      return;
+    }
+    touch.spent = true;
+    if (Math.abs(dx) > Math.abs(dy)) {
+      stepPick(dx < 0 ? 1 : -1);
+    }
+  }
+
+  function tapView(x) {
+    var along = (x - zoneBox.view.left) / zoneBox.view.width;
+    if (along < ArrowWidth) {
+      stepPick(-1);
+    } else if (along > 1 - ArrowWidth) {
+      stepPick(1);
+    }
   }
 
   function changed() {
@@ -1187,33 +1929,47 @@
     attribute('data-screen', state.screen);
     attribute('data-layout', state.layout);
     attribute('data-link', state.screen === 'play' ? state.link : 'idle');
+    attribute('data-method', method());
 
     flag('steering', !!s);
+    flag('side-left', drive.side < 0);
+    flag('side-right', drive.side > 0);
     flag('pedalling', !!p);
     flag('accel', drive.accel);
     flag('brake', drive.brake);
+    put('buzz.handbrake', drive.brake, function (on) {
+      if (on) {
+        buzz(HandbrakeBuzz, 'handbrake');
+      }
+    });
     flag('item', state.item);
     flag('respawn', state.respawn);
     flag('auto', state.autoAccel);
     flag('settings-open', state.settingsOpen);
     flag('can-fullscreen', canFullscreen() && !isFullscreen());
     flag('ios-browser', isIPhone && !navigator.standalone);
+    renderSettings();
+    renderPicker();
 
-    if (s && zoneBox.steer) {
+    if (s && zoneBox.steer && method() === 'thumbs') {
       place('steerMark', el.steerMark, s.centre - zoneBox.steer.left, s.y - zoneBox.steer.top);
       place('steerKnob', el.steerKnob, s.x - s.centre, 0);
     }
     if (p && zoneBox.pedal) {
-      place('pedalMark', el.pedalMark, p.x - zoneBox.pedal.left, p.anchor - zoneBox.pedal.top);
-      place('pedalKnob', el.pedalKnob, 0, p.y - p.anchor);
+      var fromX = method() === 'one' ? p.centre : p.x;
+      place('pedalMark', el.pedalMark, fromX - zoneBox.pedal.left, p.anchor - zoneBox.pedal.top);
+      place('pedalKnob', el.pedalKnob, p.x - fromX, p.y - p.anchor);
+    }
+    if (method() === 'tilt') {
+      put('tilt', Math.round(tiltSteer() * 100), function (percent) {
+        el.tiltKnob.style.left = el.tiltDot.style.left = (50 + percent / 2) + '%';
+      });
     }
 
     put('held.back', (heldButtons & (1 << Bit.East)) !== 0, function (held) {
-      if (held) {
-        el.back.classList.add('held');
-      } else {
-        el.back.classList.remove('held');
-      }
+      var change = held ? 'add' : 'remove';
+      el.back.classList[change]('held');
+      el.pickBack.classList[change]('held');
     });
 
     words('tag', el.tag, state.player > 0 ? 'P' + state.player + '  ' + state.name : state.name);
@@ -1229,7 +1985,11 @@
     replay('fire', el.fireFlash);
     replay('respawn', el.respawn);
     replay('pause', el.pause);
-    replay('back', el.back);
+    replay('back', shownList() ? el.pickBack : el.back);
+    replay('choose', el.choose);
+    replay('step', el.pickPicture, function () {
+      el.pickPicture.setAttribute('data-from', state.stepDir);
+    });
     replay('swipe', el.swipeAck, function () {
       el.swipeAck.setAttribute('data-dir', state.swipeDir);
     });
@@ -1238,6 +1998,41 @@
       el.tapAck.style.webkitTransform = where;
       el.tapAck.style.transform = where;
     });
+  }
+
+  // The controller menu, and the parts of the join screen that say the same.
+  function renderSettings() {
+    var name = state.askSecure ? 'tilt' : state.method;
+    put('pick.method', name, function (value) {
+      setPicks('data-method-pick', value);
+    });
+    put('pick.sensitivity', state.sensitivity, function (value) {
+      setPicks('data-sensitivity-pick', value);
+      document.documentElement.style.setProperty('--lock', steerLockPx().toFixed(1) + 'px');
+    });
+    flag('ask-secure', state.askSecure);
+    flag('tilt-before', state.tiltBefore && !state.secure);
+    flag('link-plain', state.secure && state.link === 'connecting' && state.failures >= 2);
+
+    var how = Methods[name].how;
+    if (state.askSecure) {
+      how = 'Phones share their motion only with a secure page. Yours will warn that the connection is not private: ' +
+        'that is this game, on your own network. Choose Advanced (or Show Details) and go on.';
+    } else if (name === 'tilt' && state.motion === 'refused') {
+      how = 'The phone did not allow motion, so your thumbs steer. To be asked again, close this tab and open the page anew.';
+    } else if (name === 'tilt' && state.motion === 'none') {
+      how = 'This phone gives no motion readings, so your thumbs steer.';
+    }
+    words('how', el.how, how);
+    words('howJoin', el.howJoin, 'Hold the phone sideways. ' + Methods[state.method].how);
+    words('controls', el.controlsName, Methods[state.method].name);
+  }
+
+  function setPicks(name, value) {
+    var buttons = document.querySelectorAll('[' + name + ']');
+    for (var i = 0; i < buttons.length; i++) {
+      buttons[i].setAttribute('aria-pressed', buttons[i].getAttribute(name) === value ? 'true' : 'false');
+    }
   }
 
   function setToggles(setting, on) {
@@ -1260,6 +2055,10 @@
     buzz(TickBuzzMs, 'tick');
     goFullscreen();
     keepAwake();
+    if (state.method === 'tilt') {
+      startMotion();
+    }
+    state.failures = 0;
     state.screen = 'play';
     state.settingsOpen = false;
     everWelcomed = false;
@@ -1279,6 +2078,115 @@
     render();
   }
 
+  function openSettings() {
+    dropTouches();
+    state.settingsOpen = true;
+    changed();
+  }
+
+  function closeSettings() {
+    state.settingsOpen = false;
+    state.askSecure = false;
+    changed();
+  }
+
+  function chooseMethod(name) {
+    unlockFeedback();
+    state.askSecure = name === 'tilt' && !state.secure;
+    if (!state.askSecure) {
+      dropTouches();
+      state.method = name;
+      save('method', name);
+      if (name === 'tilt') {
+        startMotion();
+      } else {
+        stopMotion();
+      }
+    }
+    changed();
+  }
+
+  function chooseSensitivity(name) {
+    state.sensitivity = name;
+    save('sensitivity', name);
+    changed();
+  }
+
+  function centreTilt() {
+    tilt.centre = clamp(tilt.degrees, -TiltMaxCentreDeg, TiltMaxCentreDeg);
+    save('tiltCentre', tilt.centre.toFixed(1));
+    changed();
+  }
+
+  // The secure page is another site to the browser, with a memory of its own. So what this one
+  // knows goes along in the address, after the #, which stays in the phone. The id among it is
+  // what gives the player the same kart back.
+  function pageUrl(scheme, methodName) {
+    var carried = {
+      id: id,
+      name: cleanName(state.screen === 'connect' ? el.name.value : state.name),
+      method: methodName,
+      sensitivity: state.sensitivity,
+      autoAccel: state.autoAccel ? '1' : '0',
+      feedback: state.feedback ? '1' : '0'
+    };
+    var parts = [];
+    for (var key in carried) {
+      if (Object.prototype.hasOwnProperty.call(carried, key)) {
+        parts.push(key + '=' + encodeURIComponent(carried[key]));
+      }
+    }
+    return scheme + '://' + location.host + '/#' + parts.join('&');
+  }
+
+  function openSecurePage() {
+    save('tiltBefore', '1');
+    location.href = pageUrl('https', 'tilt');
+  }
+
+  // For a phone that shows the secure page but will not open a WebSocket on it.
+  function openPlainPage() {
+    location.href = pageUrl('http', DefaultMethod);
+  }
+
+  // Takes over what the other page sent along, and cleans the address.
+  function readCarried() {
+    var checks = {
+      id: /^[0-9a-f]{32}$/,
+      name: /^.{1,64}$/,
+      method: /^(thumbs|tilt|buttons|one)$/,
+      sensitivity: /^(low|normal|high)$/,
+      autoAccel: /^[01]$/,
+      feedback: /^[01]$/
+    };
+    var parts = location.hash.substring(1).split('&');
+    var known = false;
+    for (var i = 0; i < parts.length; i++) {
+      var at = parts[i].indexOf('=');
+      var key = parts[i].substring(0, Math.max(at, 0));
+      var value = '';
+      try {
+        value = decodeURIComponent(parts[i].substring(at + 1));
+      } catch (e) { /* not from this page */ }
+      if (Object.prototype.hasOwnProperty.call(checks, key) && checks[key].test(value)) {
+        save(key, value);
+        known = true;
+      }
+    }
+    if (!known) {
+      return;
+    }
+    if (!state.secure) {
+      save('tiltBefore', '0');   // sent back here: the secure page did not work
+    }
+    state.sensitivity = choice(Sensitivities, load('sensitivity', 'normal'), 'normal');
+    state.autoAccel = load('autoAccel', '0') === '1';
+    state.feedback = load('feedback', '1') !== '0';
+    try {
+      history.replaceState(null, '', location.pathname + location.search);
+    } catch (e) { /* the address keeps its tail */ }
+  }
+
   function toggleSetting(setting) {
     state[setting] = !state[setting];
     save(setting, state[setting] ? '1' : '0');
@@ -1293,6 +2201,7 @@
       dropTouches();
     }
     state.portrait = portrait;
+    gridMoves++;
     measureZones();
     changed();
   }
@@ -1308,18 +2217,21 @@
   }
 
   // Sends an element's touches to the gesture code under the given role. Each finger is its own
-  // pointer, captured by the element it landed on, so it keeps its role wherever it slides.
-  function bind(element, role) {
+  // pointer, captured by the element it landed on, so it keeps its role wherever it slides. With
+  // "scrolls" the browser may scroll the element, and then takes the finger over (a cancel).
+  function bind(element, role, scrolls) {
     if (window.PointerEvent) {
       element.addEventListener('pointerdown', function (event) {
         if (event.pointerType === 'mouse' && event.button !== 0) {
           return;
         }
-        event.preventDefault();
-        try {
-          element.setPointerCapture(event.pointerId);
-        } catch (e) { /* touch pointers are captured anyway */ }
-        touchDown(role, event.pointerId, event.clientX, event.clientY);
+        if (!scrolls) {
+          event.preventDefault();
+          try {
+            element.setPointerCapture(event.pointerId);
+          } catch (e) { /* touch pointers are captured anyway */ }
+        }
+        touchDown(role, event.pointerId, event.clientX, event.clientY, event.target);
       });
       element.addEventListener('pointermove', function (event) {
         touchMove(event.pointerId, event.clientX, event.clientY);
@@ -1338,16 +2250,18 @@
     }
     // Before iOS 13 there are only touch events; a touch stays with the element it started on.
     var each = function (event, handle) {
-      event.preventDefault();
+      if (!scrolls) {
+        event.preventDefault();
+      }
       for (var i = 0; i < event.changedTouches.length; i++) {
         var finger = event.changedTouches[i];
-        handle('t' + finger.identifier, finger.clientX, finger.clientY);
+        handle('t' + finger.identifier, finger.clientX, finger.clientY, finger.target);
       }
     };
     var active = { passive: false };
     element.addEventListener('touchstart', function (event) {
-      each(event, function (pointer, x, y) {
-        touchDown(role, pointer, x, y);
+      each(event, function (pointer, x, y, target) {
+        touchDown(role, pointer, x, y, target);
       });
     }, active);
     element.addEventListener('touchmove', function (event) {
@@ -1365,6 +2279,14 @@
     }, active);
   }
 
+  function bindGrid(list, grid) {
+    list.grid = grid;
+    bind(grid, 'tile', true);
+    grid.addEventListener('scroll', function () {
+      list.movedAt = now();
+    });
+  }
+
   function onClick(elementId, action) {
     byId(elementId).addEventListener('click', function (event) {
       event.preventDefault();
@@ -1372,9 +2294,24 @@
     });
   }
 
+  function onPick(name, action) {
+    var buttons = document.querySelectorAll('[' + name + ']');
+    var listen = function (button) {
+      button.addEventListener('click', function (event) {
+        event.preventDefault();
+        action(button.getAttribute(name));
+      });
+    };
+    for (var i = 0; i < buttons.length; i++) {
+      listen(buttons[i]);
+    }
+  }
+
   function start() {
     var names = ['awake', 'name', 'pad', 'steer', 'pedal', 'respawn', 'menuPad', 'back', 'pause', 'gear', 'tag',
-      'steerMark', 'steerKnob', 'pedalMark', 'pedalKnob', 'fireFlash', 'swipeAck', 'tapAck', 'linkText'];
+      'steerMark', 'steerKnob', 'pedalMark', 'pedalKnob', 'fireFlash', 'swipeAck', 'tapAck', 'linkText',
+      'how', 'howJoin', 'controlsName', 'tiltKnob', 'tiltDot', 'pickView', 'pickPicture', 'pickName', 'pickVotes', 'carSpeed',
+      'carAcceleration', 'carHandling', 'trackLaps', 'pickBack', 'choose', 'carGrid', 'trackGrid'];
     for (var i = 0; i < names.length; i++) {
       el[names[i]] = byId(names[i]);
     }
@@ -1384,6 +2321,13 @@
       }
     }
 
+    readCarried();
+    state.method = choice(Methods, load('method', DefaultMethod), DefaultMethod);
+    if (state.method === 'tilt' && !state.secure) {
+      state.method = DefaultMethod;
+    }
+    state.tiltBefore = load('tiltBefore', '0') === '1';
+    tilt.centre = clamp(Number(load('tiltCentre', '0')) || 0, -TiltMaxCentreDeg, TiltMaxCentreDeg);
     id = phoneId();
     state.name = cleanName(load('name', DefaultName));
     el.name.value = state.name;
@@ -1397,7 +2341,8 @@
       document.body.removeChild(probe);
       unit = (width > 0 ? width / 100 : FallbackPxPerCssMm) * CssMmPerThumbMm;
     } catch (e) { /* keeps the fallback */ }
-    document.documentElement.style.setProperty('--lock', (SteerLockMm * unit).toFixed(1) + 'px');
+    document.documentElement.style.setProperty('--fire-height', ButtonFireHeight * 100 + '%');
+    document.documentElement.style.setProperty('--brake-width', ButtonBrakeWidth * 100 + '%');
     document.documentElement.style.setProperty('--brake', (BrakeSlideMm * unit).toFixed(1) + 'px');
 
     bind(el.steer, 'steer');
@@ -1407,15 +2352,24 @@
     bind(el.back, 'back');
     bind(el.pause, 'pause');
     bind(el.gear, 'gear');
+    bind(el.pickView, 'view');
+    bind(el.pickBack, 'back');
+    bind(el.choose, 'choose');
+    bindGrid(state.cars, el.carGrid);
+    bindGrid(state.tracks, el.trackGrid);
 
     byId('joinForm').addEventListener('submit', function (event) {
       event.preventDefault();
       join();
     });
-    onClick('settingsDone', function () {
-      state.settingsOpen = false;
-      changed();
-    });
+    onClick('settingsDone', closeSettings);
+    onClick('controls', openSettings);
+    onClick('openSecure', openSecurePage);
+    onClick('joinTilt', openSecurePage);
+    onClick('linkPlain', openPlainPage);
+    onClick('centre', centreTilt);
+    onPick('data-method-pick', chooseMethod);
+    onPick('data-sensitivity-pick', chooseSensitivity);
     onClick('fullscreen', goFullscreen);
     onClick('leave', leave);
     onClick('linkLeave', leave);
@@ -1438,9 +2392,18 @@
 
     // The page must never scroll, zoom, select text or open a menu under the player's thumbs.
     var active = { passive: false };
-    el.pad.addEventListener('touchstart', prevent, active);
+    el.pad.addEventListener('touchstart', function (event) {
+      if (!scrollsGrid(event.target)) {   // there it would keep the grid from scrolling
+        event.preventDefault();
+      }
+    }, active);
     document.addEventListener('touchmove', function (event) {
-      if (state.screen === 'play' || event.touches.length > 1) {
+      if (scrollsGrid(event.target)) {
+        return;   // the browser scrolls it
+      }
+      // The controller menu may be higher than a small phone, and then it scrolls.
+      var inMenu = state.settingsOpen && byId('settings').contains(event.target);
+      if ((state.screen === 'play' && !inMenu) || event.touches.length > 1) {
         event.preventDefault();
       }
     }, active);
@@ -1510,11 +2473,17 @@
     quantise: quantise,
     shapeSteer: shapeSteer,
     cleanName: cleanName,
+    tiltDegrees: tiltDegrees,
+    pageUrl: pageUrl,
+    state: state,
     tuning: function () {
       return {
         pxPerMm: unit,
         steerLockMm: SteerLockMm,
         steerDeadZone: SteerDeadZone,
+        tiltLockDeg: TiltLockDeg,
+        buttonSteerMs: ButtonSteerMs,
+        sensitivities: Sensitivities,
         brakeSlideMm: BrakeSlideMm,
         brakeReleaseMm: BrakeReleaseMm,
         flickSpeedMmPerS: FlickSpeedMmPerS,
@@ -1523,7 +2492,9 @@
         pulseFrames: PulseFrames,
         retryMinMs: RetryMinMs,
         retryMaxMs: RetryMaxMs,
-        linkSilenceMs: LinkSilenceMs
+        linkSilenceMs: LinkSilenceMs,
+        maxPictureLoads: MaxPictureLoads,
+        tileSlopMm: TileSlopMm
       };
     }
   };

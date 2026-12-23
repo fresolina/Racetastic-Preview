@@ -20,16 +20,17 @@
   send and checks them against Docs/Plans/phone-controller.md. Not linked from the controller.
 
   Open it from the game's own address (http://[pc]:7780/selftest.html) or from disk; it takes
-  about 45 seconds. From disk a browser must be told to let the page look into its frame:
-    msedge --headless --disable-gpu --allow-file-access-from-files --virtual-time-budget=120000
+  about a minute. From disk a browser must be told to let the page look into its frame:
+    chrome --headless --disable-gpu --allow-file-access-from-files --virtual-time-budget=240000
            --dump-dom file:///.../selftest.html
   (on Windows, redirect the output to a file). That runs on a pretend clock and is done in two
   seconds. To run on the real clock, leave --virtual-time-budget out and open selftest.html?hold,
   which keeps the page loading until the tests are done.
   The result is in the "out" block at the end of the page and in the title ("PASS" or "FAIL").
 
-  selftest.html?view=drive (or menu, item, brake, respawn, settings, lost, full, connect, portrait)
-  only puts the page in that state, for a screenshot.
+  selftest.html?view=drive (or menu, item, brake, respawn, settings, secure, tilt, tiltmenu, buttons,
+  one, lost, full, connect, portrait, cars, carsready, tracks, tracksready, winner) only puts the page in that state, for a
+  screenshot. Add &size=667x320 for another size of phone, and &cars=2 for another number of cars than 40, or of tracks than 12.
 -->
 <iframe id="app" src="index.html"></iframe>
 <pre id="out">running&hellip;</pre>
@@ -40,6 +41,11 @@
   var frame = document.getElementById('app');
   var out = document.getElementById('out');
   var view = (/[?&]view=([a-z]+)/.exec(location.search) || [])[1] || '';
+  var size = /[?&]size=(\d+)x(\d+)/.exec(location.search);
+  if (size) {
+    frame.style.width = size[1] + 'px';
+    frame.style.height = size[2] + 'px';
+  }
   // selftest.html?hold keeps this page "still loading" until the tests are done, so that a
   // headless browser's --dump-dom waits for them on the real clock (no --virtual-time-budget).
   var hold = null;
@@ -94,8 +100,18 @@
     frames: [],         // decoded input frames from the current socket, oldest first
     texts: [],          // text messages from the page, all sockets
     current: function () { return game.sockets[game.sockets.length - 1]; },
+    // The number of the newest pick the page sent on this connection.
+    heard: function () {
+      var picks = game.current().sent.filter(function (data) {
+        return typeof data === 'string' && JSON.parse(data).t === 'pick';
+      });
+      return picks.length ? JSON.parse(picks[picks.length - 1]).n : 0;
+    },
     say: function (message) {
       var socket = game.current();
+      if (message.t === 'pick' && message.n === undefined) {
+        message.n = game.heard();   // a game that has kept up
+      }
       if (socket && socket.readyState === 1 && socket.onmessage) {
         socket.onmessage({ data: JSON.stringify(message) });
       }
@@ -172,6 +188,110 @@
   };
   FakeSocket.prototype.close = function () {
     this.readyState = 3;
+  };
+
+  /* ----- the pretend game's pictures of the cars and the tracks ----- */
+
+  var shelf = {
+    cars: [],           // as the game says them
+    tracks: [],
+    blobs: {},          // the pictures, by address
+    missing: {},        // addresses that answer 404 for now
+    asked: [],          // every address asked for, in order, with the time
+    active: 0,
+    most: 0             // most requests open at one time
+  };
+
+  // A little kart from the side, on nothing, the size the game makes them.
+  function paintCar(i) {
+    var canvas = document.createElement('canvas');
+    canvas.width = 480;
+    canvas.height = 300;
+    var c = canvas.getContext('2d');
+    var colour = 'hsl(' + (i * 47) % 360 + ',75%,55%)';
+    var nose = 330 + (i % 5) * 22;
+    c.fillStyle = 'rgba(0,0,0,0.35)';
+    c.beginPath(); c.ellipse(240, 246, 190, 16, 0, 0, 7); c.fill();
+    c.fillStyle = colour;
+    c.beginPath(); c.moveTo(60, 210); c.lineTo(70, 150); c.lineTo(180, 135); c.lineTo(nose, 170); c.lineTo(430, 205); c.lineTo(430, 225); c.lineTo(60, 225); c.fill();
+    c.fillStyle = '#dfe7ef';
+    c.beginPath(); c.arc(200, 110 - (i % 3) * 8, 34, 0, 7); c.fill();
+    c.fillStyle = '#151a20';
+    c.fillRect(200, 100 - (i % 3) * 8, 36, 16);
+    [[125, 46], [365, 38 + (i % 4) * 3]].forEach(function (wheel) {
+      c.fillStyle = '#151a20';
+      c.beginPath(); c.arc(wheel[0], 250 - wheel[1], wheel[1], 0, 7); c.fill();
+      c.fillStyle = '#aab4c0';
+      c.beginPath(); c.arc(wheel[0], 250 - wheel[1], wheel[1] * 0.45, 0, 7); c.fill();
+    });
+    return canvas;
+  }
+
+  function blobOf(canvas) {
+    var bytes = atob(canvas.toDataURL('image/png').split(',')[1]);
+    var data = new Uint8Array(bytes.length);
+    for (var i = 0; i < bytes.length; i++) { data[i] = bytes.charCodeAt(i); }
+    return new Blob([data], { type: 'image/png' });
+  }
+
+  // A track from above, with ground all round it.
+  function paintTrack(i) {
+    var canvas = document.createElement('canvas');
+    canvas.width = 480;
+    canvas.height = 300;
+    var c = canvas.getContext('2d');
+    c.fillStyle = 'hsl(' + (40 + i * 67) % 360 + ',' + (i % 3 ? 45 : 65) + '%,' + (45 + i % 4 * 9) + '%)';
+    c.fillRect(0, 0, 480, 300);
+    [['#d8413a', 58], ['#f2ead8', 50], ['#3a3a3c', 42]].forEach(function (line) {
+      c.strokeStyle = line[0];
+      c.lineWidth = line[1];
+      c.lineJoin = 'round';
+      c.beginPath();
+      c.moveTo(90, 230); c.lineTo(80 + i % 4 * 25, 80); c.lineTo(220, 60 + i % 3 * 40); c.lineTo(390, 60); c.lineTo(400, 150 + i % 2 * 60); c.lineTo(260, 230);
+      c.closePath();
+      c.stroke();
+    });
+    return canvas;
+  }
+
+  function stockTracks(count) {
+    var names = ['Speedway', 'Dunes', 'Harbour', 'The Very Long Mountain Pass', 'Icefield', 'Old Town', 'Quarry', 'Pier'];
+    shelf.tracks = [];
+    for (var i = 0; i < count; i++) {
+      var address = 'tracks/test-' + i + '.png';
+      shelf.blobs[address] = blobOf(paintTrack(i));
+      shelf.tracks.push({ n: names[i % names.length] + (i < names.length ? '' : ' ' + (i + 1)), l: 1 + i % 5, p: address });
+    }
+  }
+
+  async function stockShelf(count) {
+    var names = ['Kart', 'Bumblebee', 'Sir Loin', 'Thunder Wagon Deluxe Edition', 'Zip', 'Moose', 'Night Owl', 'Pepper'];
+    shelf.cars = [];
+    for (var i = 0; i < count; i++) {
+      var address = 'cars/test-' + i + '.png';
+      shelf.blobs[address] = blobOf(paintCar(i));
+      shelf.cars.push({ n: names[i % names.length] + (i < names.length ? '' : ' ' + (i + 1)), s: 1 + i % 5, a: 1 + (i + 2) % 5, h: 1 + (i * 3) % 5, p: address });
+    }
+  }
+
+  function FakeRequest() {
+    this.status = 0;
+    this.response = null;
+    this.onload = this.onerror = this.ontimeout = this.onabort = null;
+  }
+  FakeRequest.prototype.open = function (method, address) { this.address = address; };
+  FakeRequest.prototype.send = function () {
+    var self = this;
+    shelf.asked.push({ address: self.address, at: performance.now() });
+    shelf.active++;
+    shelf.most = Math.max(shelf.most, shelf.active);
+    setTimeout(function () {
+      shelf.active--;
+      var there = shelf.blobs[self.address] && !shelf.missing[self.address];
+      self.status = there ? 200 : 404;
+      self.response = there ? shelf.blobs[self.address] : new Blob(['not found'], { type: 'text/plain' });
+      if (self.onload) { self.onload({}); }
+    }, 15);
   };
 
   /* ----- made-up fingers ----- */
@@ -259,6 +379,36 @@
     w.dispatchEvent(new w.Event('resize'));
   }
 
+  // Some browsers on a computer ask for the motion sensors as an iPhone does, and refuse them unasked.
+  // The readings here are made up, so the answer is too.
+  function allowMotion() {
+    if (w.DeviceMotionEvent && w.DeviceMotionEvent.requestPermission) {
+      w.DeviceMotionEvent.requestPermission = function () { return Promise.resolve('granted'); };
+    }
+  }
+
+  // Gravity as a phone reports it, held level and then turned like a wheel (degrees, right
+  // positive), on a screen that is not turned: this frame's.
+  function turnWheel(degrees) {
+    var event = new w.Event('devicemotion');
+    var a = degrees * Math.PI / 180;
+    event.accelerationIncludingGravity = { x: -9.8 * Math.sin(a), y: 9.8 * Math.cos(a), z: 0 };
+    w.dispatchEvent(event);
+  }
+
+  // Long enough for the smoothing to have settled on the new angle.
+  async function holdWheel(degrees) {
+    for (var i = 0; i < 30; i++) {
+      turnWheel(degrees);
+      await sleep(16);
+    }
+    return lastFrame();
+  }
+
+  function pick(kind, value) {
+    doc.querySelector('[data-' + kind + '-pick="' + value + '"]').click();
+  }
+
   function hasClass(name) {
     return doc.body.classList.contains(name);
   }
@@ -306,8 +456,60 @@
       game.say({ t: 'full' });
       return;
     }
+    var many = Number((/[?&]cars=(\d+)/.exec(location.search) || [])[1]);
+    if (view === 'tracks' || view === 'tracksready' || view === 'winner') {
+      many = many || 12;
+      stockTracks(many);
+      shelf.missing = { 'tracks/test-5.png': true };
+      w.XMLHttpRequest = FakeRequest;
+      await joinGame('menu');
+      game.say({ t: 'tracks', tracks: shelf.tracks });
+      game.say({ t: 'layout', layout: 'tracks' });
+      game.say({ t: 'pick', of: 'tracks', round: 1, index: 1, ready: view !== 'tracks' });
+      game.say({ t: 'votes', votes: shelf.tracks.map(function (track, i) { return [1, 2, 0, 0, 1, 0, 0, 12][i] || 0; }), winner: view === 'winner' ? many > 7 ? 7 : 1 : -1 });
+      await sleep(2000);
+      return;
+    }
+    if (view === 'cars' || view === 'carsready') {
+      await stockShelf(many || 40);
+      shelf.missing = { 'cars/test-16.png': true };   // one that the game has not made yet
+      w.XMLHttpRequest = FakeRequest;
+      await joinGame('menu');
+      game.say({ t: 'cars', cars: shelf.cars });
+      game.say({ t: 'layout', layout: 'cars' });
+      game.say({ t: 'pick', of: 'cars', round: 1, index: 13, ready: view === 'carsready' });
+      await sleep(2000);
+      return;
+    }
     await joinGame(view === 'menu' ? 'menu' : 'drive');
     var steer = middle('steer'), pedal = middle('pedal'), mm = tune.pxPerMm;
+    if (view === 'secure') {
+      api.state.secure = false;
+      finger(middle('gear').x, middle('gear').y).up();
+      pick('method', 'tilt');
+      return;
+    }
+    if (view === 'tilt' || view === 'tiltmenu') {
+      api.state.secure = true;
+      allowMotion();
+      pick('method', 'tilt');
+      await holdWheel(15);
+      finger(middle('pedal').x, middle('pedal').y);
+      if (view === 'tiltmenu') { finger(middle('gear').x, middle('gear').y).up(); }
+      return;
+    }
+    if (view === 'buttons') {
+      pick('method', 'buttons');
+      game.say({ t: 'state', item: true, respawn: false });
+      finger(steer.x + 80, steer.y);
+      finger(pedal.x + 80, pedal.y + 60);
+      return;
+    }
+    if (view === 'one') {
+      pick('method', 'one');
+      finger(422, 200).move(422 + 7 * mm, 190);
+      return;
+    }
     if (view === 'menu') {
       var pad = middle('menuPad');
       var swipe = finger(pad.x - 150, pad.y);
@@ -473,10 +675,448 @@
     check('back to about 10 frames a second after the pulses', frames.length >= 9 && frames.length <= 11, frames.length + ' frames in 1 s');
   }
 
+  // What the tests ask of the picker, for one of its lists ('cars' or 'tracks').
+  function helpers(name) {
+    var grid = doc.getElementById(name === 'cars' ? 'carGrid' : 'trackGrid');
+    var the = {
+      picks: function () {
+        return game.texts.filter(function (text) { return JSON.parse(text).t === 'pick'; });
+      },
+      // Without its number, which has a check of its own.
+      lastPick: function () {
+        return the.picks()[the.picks().length - 1].replace(/,"n":\d+\}$/, '}');
+      },
+      tile: function (index) {
+        return grid.querySelector('.choice[data-index="' + index + '"]');
+      },
+      tileBox: function (index) {
+        return the.tile(index).getBoundingClientRect();
+      },
+      touchTile: function (index) {
+        var b = the.tileBox(index);
+        return finger(b.left + b.width / 2, b.top + b.height / 2);
+      },
+      pictured: function (index) {
+        var image = the.tile(index).querySelector('img');
+        return the.tile(index).classList.contains('pictured') && image.complete && image.naturalWidth > 0;
+      },
+      inGrid: function (index) {
+        var b = the.tileBox(index), g = grid.getBoundingClientRect();
+        return b.top >= g.top - 1 && b.bottom <= g.bottom + 1;
+      },
+      // The one the player holds, in the big picture and marked in the grid.
+      shows: function (index) {
+        return api.state[name].index === index && the.big(index);
+      },
+      big: function (index) {
+        return the.tile(index).classList.contains('on') && grid.querySelectorAll('.choice.on').length === 1 &&
+          doc.getElementById('pickName').textContent === shelf[name][index].n;
+      },
+      // The numbers on the tiles, 0 where there is no badge.
+      votes: function () {
+        return Array.prototype.map.call(grid.querySelectorAll('.choice .votes'), shownVotes).join(',');
+      }
+    };
+    return the;
+  }
+
+  function shownVotes(badge) {
+    return badge.getBoundingClientRect().width > 0 ? Number(badge.textContent) : 0;
+  }
+
+  async function testCars() {
+    print('\n# choosing a car');
+    var B = api.Bit, mm = tune.pxPerMm, i, f, before;
+    var grid = doc.getElementById('carGrid');
+    var the = helpers('cars'), lastPick = the.lastPick, picks = the.picks, tile = the.tile, tileBox = the.tileBox,
+      touchTile = the.touchTile, pictured = the.pictured, inGrid = the.inGrid, shows = the.shows;
+    // Whether the page keeps the browser from acting on a touch at the element.
+    function blocks(type, element) {
+      var event = new w.Event(type, { bubbles: true, cancelable: true });
+      event.touches = event.changedTouches = [{}];
+      element.dispatchEvent(event);
+      return event.defaultPrevented;
+    }
+
+    // A real request first, for a picture in its own address; from here on the pretend shelf answers.
+    await stockShelf(40);
+    var small = document.createElement('canvas');
+    small.width = 48;
+    small.height = 30;
+    game.say({ t: 'cars', cars: [{ n: '<b>Solo</b>', s: 9, a: -1, h: 'x', p: small.toDataURL('image/png') }, null] });
+    game.say({ t: 'layout', layout: 'cars' });
+    game.say({ t: 'pick', of: 'cars', round: 3, index: 0, ready: false });
+    check('the layout message shows the car picker', doc.body.getAttribute('data-layout') === 'cars' && box('carGrid').width > 300 && box('menuPad').width === 0);
+    for (i = 0; i < 40 && !pictured(0); i++) { await sleep(25); }
+    check('a picture is fetched and shown, big and in the grid', pictured(0) && doc.getElementById('pickPicture').src === tile(0).querySelector('img').src);
+    check('odd names and ratings do no harm', doc.getElementById('pickName').textContent === '<b>Solo</b>' &&
+      doc.getElementById('carSpeed').getAttribute('data-level') === '5' && doc.getElementById('carHandling').getAttribute('data-level') === '0' &&
+      doc.querySelectorAll('#carGrid .choice').length === 2);
+
+    w.XMLHttpRequest = FakeRequest;
+    shelf.missing['cars/test-13.png'] = shelf.missing['cars/test-14.png'] = true;
+    shelf.asked = [];
+    shelf.most = 0;
+    game.say({ t: 'cars', cars: shelf.cars });
+    game.say({ t: 'pick', of: 'cars', round: 4, index: 13, ready: false });
+    check('40 cars: a grid that scrolls, with the car in view on screen and marked',
+      doc.querySelectorAll('#carGrid .choice').length === 40 && grid.scrollHeight > 2 * grid.clientHeight && shows(13) && inGrid(13), grid.scrollHeight + ' px in ' + grid.clientHeight);
+    check('the ratings are the car\'s', doc.getElementById('carSpeed').getAttribute('data-level') === String(shelf.cars[13].s) &&
+      doc.getElementById('carAcceleration').getAttribute('data-level') === String(shelf.cars[13].a) &&
+      doc.getElementById('carHandling').getAttribute('data-level') === String(shelf.cars[13].h));
+    var seen = [];
+    for (i = 0; i < 40; i++) {
+      var tb = tileBox(i), gb = grid.getBoundingClientRect();
+      if (tb.bottom > gb.top && tb.top < gb.bottom) { seen.push('cars/test-' + i + '.png'); }
+    }
+    await sleep(3000);
+    var order = shelf.asked.map(function (a) { return a.address; });
+    // The very first was already on its way for car 0 of the new list when the pick came.
+    var firsts = order.slice(2, 2 + seen.length - 2);
+    check('pictures: two at a time at most', shelf.most === tune.maxPictureLoads, shelf.most + ' at most, ' + order.length + ' requests');
+    check('pictures: the car in view, then what the grid shows, come first', order.indexOf('cars/test-13.png') <= 2 &&
+      firsts.every(function (a) { return seen.indexOf(a) >= 0; }), order.slice(0, seen.length).join(' ').replace(/cars\/test-|\.png/g, ''));
+    var loaded = 0;
+    for (i = 0; i < 40; i++) { if (pictured(i)) { loaded++; } }
+    check('pictures: all the others are there, each asked for once', loaded === 38 && order.filter(function (a) {
+      return !shelf.missing[a];
+    }).length === 38, loaded + ' of 40');
+    var tries = order.filter(function (a) { return a === 'cars/test-13.png'; }).length;
+    check('a picture that is not made yet: a plain car meanwhile, asked for again now and then',
+      !pictured(13) && !doc.getElementById('pickView').classList.contains('pictured') && tries >= 2 && tries <= 4, tries + ' times in 3 s');
+    shelf.missing = {};
+    await sleep(6500);
+    check('and it is shown once the game has made it', pictured(13) && pictured(14) && doc.getElementById('pickView').classList.contains('pictured'));
+    shelf.asked = [];
+
+    // Browsing.
+    var count = picks().length;
+    var tap = touchTile(14);
+    var early = picks().length;
+    tap.up();
+    check('a tap on a car brings it into view, and tells the game at once', early === count && picks().length === count + 1 && shows(14) &&
+      lastPick() === '{"t":"pick","of":"cars","round":4,"index":14,"ready":false}', lastPick());
+    touchTile(14).up();
+    check('a tap on the car already in view says nothing', picks().length === count + 1);
+    var drag = touchTile(12), at = tileBox(12);
+    drag.move(at.left + at.width / 2, at.top + at.height / 2 - 2 * tune.tileSlopMm * mm);
+    drag.move(at.left + at.width / 2, at.top + at.height / 2);
+    drag.up();
+    var taken = touchTile(12);
+    taken.move(at.left + at.width / 2, at.top + at.height / 2 - 2);
+    taken.cancel();
+    var rolling = touchTile(12);
+    grid.scrollTop += 3;
+    grid.dispatchEvent(new w.Event('scroll'));
+    rolling.up();
+    var stopping = touchTile(12);
+    stopping.up();
+    check('scrolling is no tap: not when the finger moved, nor when the browser took it, nor when it stops the grid',
+      picks().length === count + 1 && shows(14), (picks().length - count - 1) + ' picks');
+    check('the grid is left to the browser to scroll; the rest of the page is not',
+      !blocks('touchstart', tile(15)) && !blocks('touchmove', tile(15)) &&
+      blocks('touchstart', doc.getElementById('pickView')) && blocks('touchmove', doc.getElementById('pickView')) &&
+      blocks('touchmove', doc.getElementById('choose')) && w.getComputedStyle(grid).touchAction === 'pan-y');
+    await sleep(200);
+
+    var viewAt = middle('pickView');
+    var swipe = finger(viewAt.x, viewAt.y);
+    swipe.move(viewAt.x - 3 * mm, viewAt.y);
+    var tooSoon = shows(15);
+    swipe.move(viewAt.x - 9 * mm, viewAt.y);
+    swipe.move(viewAt.x - 30 * mm, viewAt.y);
+    var slid = acknowledged('pickPicture');
+    swipe.up();
+    check('swiping the picture to the left brings the next car, one a swipe', !tooSoon && shows(15) && picks().length === count + 2 && slid);
+    swipe = finger(viewAt.x, viewAt.y);
+    swipe.move(viewAt.x + 9 * mm, viewAt.y);
+    swipe.up();
+    check('and to the right the one before', shows(14));
+    var view = box('pickView');
+    finger(view.right - 20, viewAt.y).up();
+    var next = shows(15);
+    finger(view.left + 20, viewAt.y).up();
+    finger(viewAt.x, viewAt.y).up();
+    check('the arrows beside it step too; a tap between them does nothing', next && shows(14) && picks().length === count + 5);
+    game.say({ t: 'pick', of: 'cars', round: 4, index: 0, ready: false });
+    finger(view.left + 20, viewAt.y).up();
+    var last = shows(39) && inGrid(39);
+    finger(view.right - 20, viewAt.y).up();
+    check('stepping wraps round, and the grid follows', last && shows(0) && inGrid(0));
+
+    // Choosing, and taking it back.
+    count = picks().length;
+    before = game.frames.length;
+    var button = middle('choose'), back = middle('pickBack');
+    finger(button.x, button.y).up();
+    check('the big button chooses: ready, told at once', hasClass('ready') && lastPick() === '{"t":"pick","of":"cars","round":4,"index":0,"ready":true}' &&
+      doc.getElementById('choose').getAttribute('aria-pressed') === 'true' && acknowledged('choose'), lastPick());
+    touchTile(2).up();
+    finger(view.right - 20, viewAt.y).up();
+    swipe = finger(viewAt.x, viewAt.y);
+    swipe.move(viewAt.x - 9 * mm, viewAt.y);
+    swipe.up();
+    grid.style.transition = 'none';   // on pretend time a fade may never play
+    check('ready: the car can not be changed', shows(0) && hasClass('ready') && picks().length === count + 1 &&
+      Number(w.getComputedStyle(grid).opacity) < 1);
+    finger(button.x, button.y).up();
+    var undone = !hasClass('ready') && lastPick() === '{"t":"pick","of":"cars","round":4,"index":0,"ready":false}';
+    finger(button.x, button.y).up();
+    finger(back.x, back.y).up();
+    await sleep(250);
+    var east = runOf(game.frames.slice(before), B.East);
+    check('the button takes it back, and so does Back, without the East button', undone && !hasClass('ready') &&
+      lastPick() === '{"t":"pick","of":"cars","round":4,"index":0,"ready":false}' && picks().length === count + 4 && east.runs === 0, east.runs + ' pulses');
+    before = game.frames.length;
+    finger(back.x, back.y).up();
+    await sleep(250);
+    east = runOf(game.frames.slice(before), B.East);
+    check('Back when not ready is the East button, as in the menu', east.runs === 1 && east.frames >= 3 && picks().length === count + 4, east.frames + ' frames');
+    before = game.frames.length;
+    finger(middle('pause').x, middle('pause').y).up();
+    await sleep(250);
+    check('pause works here too', runOf(game.frames.slice(before), B.Start).runs === 1);
+    finger(middle('gear').x, middle('gear').y).up();
+    var opened = hasClass('settings-open');
+    doc.getElementById('settingsDone').click();
+    check('and so does the gear', opened && !hasClass('settings-open'));
+    var frames = await record(1000);
+    check('otherwise the frames are those of the menu: neutral, about 10 a second', frames.length >= 9 && frames.length <= 11 &&
+      frames.every(function (x) { return x.buttons === 0 && x.x === 0 && x.rt === 0; }), frames.length + ' frames in 1 s');
+
+    // What the game says is the truth.
+    count = picks().length;
+    game.say({ t: 'pick', of: 'cars', round: 5, index: 30, ready: true });
+    check('what the game says is taken over, without an answer', shows(30) && inGrid(30) && hasClass('ready') && picks().length === count);
+    finger(button.x, button.y).up();
+    check('the next pick carries the new round', lastPick() === '{"t":"pick","of":"cars","round":5,"index":30,"ready":false}', lastPick());
+    game.say({ t: 'pick', of: 'cars', round: 5, index: 99, ready: false });
+    game.say({ t: 'pick', of: 'cars', index: 1 });
+    game.say({ t: 'pick', of: 'boats', round: 5, index: 1, ready: true });
+    game.say({ t: 'pick', round: 5, index: 1, ready: true });
+    check('a car out of range is held to the last one, and a broken message is ignored', shows(39));
+
+    // Messages that crossed.
+    game.say({ t: 'pick', of: 'cars', round: 5, index: 0, ready: false });
+    var heard = game.heard();
+    touchTile(3).up();
+    touchTile(4).up();
+    check('picks are numbered, one up each', game.heard() === heard + 2, heard + ' then ' + game.heard());
+    game.say({ t: 'pick', of: 'cars', round: 5, index: 0, ready: false, n: heard });
+    game.say({ t: 'pick', of: 'cars', round: 5, index: 3, ready: false, n: heard + 1 });
+    var stayed = shows(4);
+    game.say({ t: 'pick', of: 'cars', round: 5, index: 0, ready: false, n: heard + 2 });
+    check('what the game said before it heard the newest pick is passed over, its answer to that pick is not', stayed && shows(0));
+    touchTile(3).up();
+    game.say({ t: 'pick', of: 'cars', round: 6, index: 12, ready: false, n: heard });
+    check('a new round is taken over all the same', shows(12));
+    game.say({ t: 'pick', of: 'cars', round: 5, index: 39, ready: false });
+
+    // Reconnecting: the pictures and the place in the grid are kept.
+    grid.scrollTop = 0;
+    var first = tile(0);
+    game.drop();
+    count = picks().length;
+    touchTile(3).up();
+    check('cut off from the game nothing is chosen', shows(39) && picks().length === count);
+    await sleep(700);
+    game.say({ t: 'welcome', v: 1, player: 3, name: 'Tester', layout: 'cars' });
+    touchTile(3).up();
+    check('nor before the game has said which round it is', shows(39) && picks().length === count);
+    game.say({ t: 'cars', cars: shelf.cars });
+    game.say({ t: 'pick', of: 'cars', round: 5, index: 39, ready: false });
+    await sleep(200);
+    check('welcomed back: the same grid, where it was, and no picture asked for again',
+      tile(0) === first && grid.scrollTop === 0 && shelf.asked.length === 0 && doc.body.getAttribute('data-link') === 'open', shelf.asked.length + ' requests');
+    touchTile(3).up();
+    check('and choosing goes on, counted from 1 again', game.heard() === 1 && shows(3) && lastPick() === '{"t":"pick","of":"cars","round":5,"index":3,"ready":false}');
+
+    // Nothing is loaded behind the driver's back.
+    shelf.asked = [];
+    game.say({ t: 'layout', layout: 'drive' });
+    game.say({ t: 'cars', cars: shelf.cars.slice(0, 5).map(function (car, n) { return { n: car.n, s: 1, a: 1, h: 1, p: 'cars/again-' + n + '.png' }; }) });
+    await sleep(300);
+    check('no pictures are fetched outside the car picker', shelf.asked.length === 0 && doc.querySelectorAll('#carGrid .choice').length === 5);
+    game.say({ t: 'layout', layout: 'cars' });
+    await sleep(100);
+    check('but they are on coming back to it', shelf.asked.length > 0);
+
+    game.say({ t: 'layout', layout: 'menu' });
+    f = await settle(200);
+    check('back to the menu', box('menuPad').width > 0 && box('carGrid').width === 0 && f.buttons === 0);
+  }
+
+  async function testTracks() {
+    print('\n# voting for a track');
+    var B = api.Bit, mm = tune.pxPerMm, before, count, i;
+    var the = helpers('tracks'), cars = helpers('cars');
+    var grid = doc.getElementById('trackGrid'), carGrid = doc.getElementById('carGrid');
+    var none = '0,0,0,0,0,0,0,0,0,0,0,0';
+    function isVisible(id) { return box(id).width > 0; }
+    function ofClass(name) { return doc.querySelector('#pickView .' + name).getBoundingClientRect().width > 0; }
+
+    // Straight from the cars, chosen ones, as in the game.
+    stockTracks(12);
+    shelf.asked = [];
+    game.say({ t: 'cars', cars: shelf.cars });
+    game.say({ t: 'tracks', tracks: shelf.tracks });
+    game.say({ t: 'layout', layout: 'cars' });
+    game.say({ t: 'pick', of: 'cars', round: 9, index: 20, ready: true });
+    await sleep(100);
+    check('the tracks\' pictures wait for the vote', shelf.asked.every(function (a) { return /^cars/.test(a.address); }) && isVisible('carGrid') && !isVisible('trackGrid'));
+    shelf.asked = [];
+    game.say({ t: 'layout', layout: 'tracks' });
+    check('the layout message shows the tracks, and nothing of the cars', doc.body.getAttribute('data-layout') === 'tracks' &&
+      grid.getBoundingClientRect().width > 300 && !isVisible('carGrid') && !isVisible('carSpeed') && !isVisible('menuPad'));
+    check('the chosen car says nothing about the tracks', !hasClass('ready') && the.shows(0));
+    count = the.picks().length;
+    the.touchTile(1).up();
+    finger(middle('choose').x, middle('choose').y).up();
+    check('before the game has said which round it is, nothing is voted for', the.shows(0) && the.picks().length === count);
+    game.say({ t: 'pick', of: 'tracks', round: 9, index: 1, ready: false });
+    game.say({ t: 'votes', votes: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], winner: -1 });
+    check('the game\'s pick shows the track: name and laps, and no votes yet', the.shows(1) && the.inGrid(1) &&
+      doc.getElementById('trackLaps').textContent === '2' && isVisible('trackLaps') && the.votes() === none && !isVisible('pickVotes'));
+    await sleep(1500);
+    var order = shelf.asked.map(function (a) { return a.address; }).filter(function (a) { return /^tracks/.test(a); });
+    var loaded = 0;
+    for (i = 0; i < 12; i++) { if (the.pictured(i)) { loaded++; } }
+    check('the tracks\' pictures are fetched, each once', loaded === 12 && order.length === 12 && order.indexOf('tracks/test-1.png') <= 2 &&
+      doc.getElementById('pickPicture').src === the.tile(1).querySelector('img').src, loaded + ' of 12, ' + order.length + ' requests');
+
+    // Browsing and voting, with the same hands as for a car.
+    var heard = game.heard();
+    the.touchTile(4).up();
+    check('a tap on a track brings it into view, and tells the game which list it is from', the.shows(4) &&
+      the.lastPick() === '{"t":"pick","of":"tracks","round":9,"index":4,"ready":false}' && game.heard() === heard + 1, the.lastPick());
+    var viewAt = middle('pickView'), view = box('pickView');
+    var swipe = finger(viewAt.x, viewAt.y);
+    swipe.move(viewAt.x - 9 * mm, viewAt.y);
+    swipe.up();
+    var swiped = the.shows(5);
+    finger(view.left + 20, viewAt.y).up();
+    check('swiping and the arrows step here too', swiped && the.shows(4));
+    var button = middle('choose'), back = middle('pickBack');
+    before = game.frames.length;
+    finger(button.x, button.y).up();
+    check('the big button votes', hasClass('ready') && the.lastPick() === '{"t":"pick","of":"tracks","round":9,"index":4,"ready":true}', the.lastPick());
+    count = the.picks().length;
+    the.touchTile(2).up();
+    finger(view.right - 20, viewAt.y).up();
+    check('having voted, the track can not be changed', the.shows(4) && the.picks().length === count);
+    game.say({ t: 'votes', votes: [2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0], winner: -1 });
+    var badge = the.tile(4).querySelector('.votes'), fading = the.tile(4).querySelector('img');
+    grid.style.transition = fading.style.transition = 'none';   // on pretend time a fade may never play
+    check('the votes are on the tiles and on the big picture', the.votes() === '2,0,0,0,1,0,0,0,0,0,0,0' &&
+      shownVotes(doc.getElementById('pickVotes')) === 1 && the.shows(4) && hasClass('ready'), the.votes());
+    check('and stay bright on the tiles, which have faded', w.getComputedStyle(grid).opacity === '1' && w.getComputedStyle(badge).opacity === '1' &&
+      Number(w.getComputedStyle(fading).opacity) < 0.5);
+    finger(back.x, back.y).up();
+    await sleep(250);
+    check('Back takes the vote back, without the East button', !hasClass('ready') &&
+      the.lastPick() === '{"t":"pick","of":"tracks","round":9,"index":4,"ready":false}' && runOf(game.frames.slice(before), B.East).runs === 0);
+    game.say({ t: 'votes', votes: [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], winner: -1 });
+    the.touchTile(0).up();
+    check('the big picture has the votes of the track in view', the.votes() === '2,0,0,0,0,0,0,0,0,0,0,0' && the.shows(0) && shownVotes(doc.getElementById('pickVotes')) === 2);
+    before = game.frames.length;
+    finger(back.x, back.y).up();
+    await sleep(250);
+    check('Back without a vote is the East button', runOf(game.frames.slice(before), B.East).runs === 1);
+
+    // The two lists keep apart, also in the numbers of the picks.
+    heard = game.heard();
+    game.say({ t: 'layout', layout: 'cars' });
+    check('back at the cars: what was held there', cars.shows(20) && cars.inGrid(20) && hasClass('ready') && !isVisible('pickVotes') && isVisible('carSpeed') && !isVisible('trackLaps'));
+    finger(middle('choose').x, middle('choose').y).up();
+    game.say({ t: 'layout', layout: 'tracks' });
+    game.say({ t: 'pick', of: 'tracks', round: 9, index: 6, ready: false, n: heard });
+    check('a pick of a car on its way does not hold up what the game says of the tracks', the.shows(6) && !hasClass('ready') && game.heard() === heard + 1);
+    the.touchTile(7).up();
+    game.say({ t: 'pick', of: 'tracks', round: 9, index: 6, ready: false, n: heard + 1 });
+    check('a pick of a track on its way does', the.shows(7));
+    game.say({ t: 'votes', votes: 'rubbish', winner: 99 });
+    var harmless = the.votes() === none && !hasClass('winner');
+    game.say({ t: 'votes', votes: [1, -4, 'x', null, 2.2], winner: 'x' });
+    check('broken votes do no harm', harmless && the.votes() === '1,0,0,0,2,0,0,0,0,0,0,0' && !hasClass('winner'), the.votes());
+
+    // The winner.
+    finger(button.x, button.y).up();
+    check('voted, and no winner yet: no trophy', hasClass('ready') && !ofClass('trophy') && ofClass('pickTick'));
+    var height = box('pickView').height;
+    var holding = finger(button.x, button.y);
+    game.say({ t: 'votes', votes: [1, 0, 0, 0, 0, 0, 0, 2, 0, 0, 3, 0], winner: 10 });
+    count = the.picks().length;
+    holding.up();
+    grid.style.transition = '';
+    the.tile(0).style.transition = the.tile(10).style.transition = 'none';
+    check('the winner is shown large, whatever the player held, and unlike a choice', hasClass('winner') && the.big(10) && the.inGrid(10) &&
+      doc.getElementById('trackLaps').textContent === String(shelf.tracks[10].l) && doc.getElementById('pickPicture').src === the.tile(10).querySelector('img').src &&
+      shownVotes(doc.getElementById('pickVotes')) === 3 && ofClass('trophy') && !ofClass('pickTick') && !hasClass('ready') &&
+      box('pickView').height > height + 40, Math.round(height) + ' then ' + Math.round(box('pickView').height) + ' px high');
+    check('the others are dark', Number(w.getComputedStyle(the.tile(0)).opacity) < 0.5 && w.getComputedStyle(the.tile(10)).opacity === '1');
+    before = game.frames.length;
+    finger(button.x, button.y).up();
+    finger(back.x, back.y).up();
+    the.touchTile(9).up();
+    finger(view.right - 20, viewAt.y).up();
+    swipe = finger(viewAt.x, viewAt.y);
+    swipe.move(viewAt.x - 9 * mm, viewAt.y);
+    swipe.up();
+    finger(box('gear').left - 20, middle('gear').y).up();   // where pause was
+    // And straight at the elements, were they still to be reached.
+    ['pickBack', 'choose', 'pause', 'pickView'].forEach(function (name) {
+      var target = doc.getElementById(name), pointer = nextPointer++;
+      fire(target, 'pointerdown', pointer, 5, 5);
+      fire(target, 'pointerup', pointer, 5, 5);
+    });
+    await sleep(250);
+    check('and nothing can be done about it', the.picks().length === count && the.big(10) && game.frames.slice(before).every(function (x) { return x.buttons === 0; }));
+    finger(middle('gear').x, middle('gear').y).up();
+    var opened = hasClass('settings-open');
+    doc.getElementById('settingsDone').click();
+    check('but the phone\'s own menu opens', opened);
+
+    // Reconnecting meanwhile, and the vote starting over because the track did not load.
+    game.drop();
+    await sleep(700);
+    game.say({ t: 'welcome', v: 1, player: 3, name: 'Tester', layout: 'tracks' });
+    check('welcomed back, there is no winner until the game says so again', !hasClass('winner') && the.votes() === none);
+    game.say({ t: 'cars', cars: shelf.cars });
+    game.say({ t: 'tracks', tracks: shelf.tracks });
+    game.say({ t: 'pick', of: 'tracks', round: 9, index: 7, ready: true });
+    game.say({ t: 'votes', votes: [1, 0, 0, 0, 0, 0, 0, 2, 0, 0, 3, 0], winner: 10 });
+    check('and then it is there', hasClass('winner') && the.big(10));
+    game.say({ t: 'pick', of: 'cars', round: 10, index: 7, ready: false });
+    var kept = hasClass('winner');
+    game.say({ t: 'pick', of: 'tracks', round: 10, index: 7, ready: false });
+    var gone = !hasClass('winner') && the.votes() === none;
+    game.say({ t: 'votes', votes: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], winner: -1 });
+    check('a new round: the winner goes, and the player\'s own track is back', kept && gone && !hasClass('winner') && !hasClass('ready') && the.shows(7) && the.votes() === none &&
+      isVisible('choose') && isVisible('pause'));
+    the.touchTile(8).up();
+    check('and voting goes on', the.shows(8) && the.lastPick() === '{"t":"pick","of":"tracks","round":10,"index":8,"ready":false}' && game.heard() === 1);
+
+    // Nothing of it may show elsewhere.
+    game.say({ t: 'votes', votes: [], winner: 8 });
+    game.say({ t: 'layout', layout: 'drive' });
+    check('driving after a vote: nothing of the winner is left', !hasClass('winner') && isVisible('pause') && isVisible('steer') && !isVisible('trackGrid'));
+    game.say({ t: 'votes', votes: [], winner: -1 });
+
+    // Two tracks, as there are now.
+    game.say({ t: 'tracks', tracks: [shelf.tracks[0], { n: 'No laps', p: '' }] });
+    game.say({ t: 'layout', layout: 'tracks' });
+    game.say({ t: 'pick', of: 'tracks', round: 11, index: 1, ready: false });
+    check('two tracks: larger tiles, all on screen; one without laps or picture has a plain drawing', the.tileBox(0).width > 180 && grid.scrollHeight <= grid.clientHeight + 1 &&
+      w.getComputedStyle(doc.getElementById('trackLaps')).visibility === 'hidden' && ofClass('blank.ofTracks') && !ofClass('blank.ofCars'), Math.round(the.tileBox(0).width) + ' px');
+    game.say({ t: 'layout', layout: 'menu' });
+    var f = await settle(200);
+    check('back to the menu', isVisible('menuPad') && !isVisible('trackGrid') && f.buttons === 0);
+  }
+
   async function testDrive() {
     print('\n# drive layout');
     var B = api.Bit, mm = tune.pxPerMm, lock = tune.steerLockMm * mm;
-    print('  ' + mm.toFixed(2) + ' px per mm of thumb travel; lock ' + lock.toFixed(0) + ' px, brake ' + (tune.brakeSlideMm * mm).toFixed(0) + ' px');
+    print('  ' + mm.toFixed(2) + ' px per mm of thumb travel; lock ' + lock.toFixed(0) + ' px, handbrake ' + (tune.brakeSlideMm * mm).toFixed(0) + ' px');
 
     // A thumb that is down when the layout changes must not act in the new one.
     var pad = middle('menuPad');
@@ -551,25 +1191,25 @@
     check('accelerate: holding gives right trigger 255, left 0', f.rt === 255 && f.lt === 0 && hasClass('accel') && !hasClass('brake'), show(f));
     right.move(pedal.x, pedal.y + slide * 0.8);
     f = await settle();
-    check('brake: not yet at 80% of the slide', f.rt === 255 && f.lt === 0, show(f));
+    check('handbrake: not yet at 80% of the slide', f.rt === 255 && f.lt === 0, show(f));
     right.move(pedal.x, pedal.y + slide + 1);
     f = await settle();
-    check('brake: sliding ' + tune.brakeSlideMm + ' mm down gives left trigger 255, right 0', f.lt === 255 && f.rt === 0 && hasClass('brake') && !hasClass('accel'), show(f));
+    check('handbrake: sliding ' + tune.brakeSlideMm + ' mm down gives left trigger 255, right 0', f.lt === 255 && f.rt === 0 && hasClass('brake') && !hasClass('accel'), show(f));
     right.move(pedal.x, pedal.y + slide - 1.5 * mm);
     f = await settle();
-    check('brake: holds until the thumb is ' + tune.brakeReleaseMm + ' mm back up', f.lt === 255, show(f));
+    check('handbrake: holds until the thumb is ' + tune.brakeReleaseMm + ' mm back up', f.lt === 255, show(f));
     right.move(pedal.x, pedal.y + slide - (tune.brakeReleaseMm + 0.5) * mm);
     f = await settle();
-    check('brake: lets go after sliding back up, accelerating again', f.lt === 0 && f.rt === 255, show(f));
+    check('handbrake: lets go after sliding back up, accelerating again', f.lt === 0 && f.rt === 255, show(f));
     right.move(pedal.x, pedal.y + 4 * slide);
     f = await settle();
     var deep = f.lt === 255;
     right.move(pedal.x, pedal.y + 4 * slide - (tune.brakeReleaseMm + 0.5) * mm);
     f = await settle();
-    check('brake: after a long slide down, ' + tune.brakeReleaseMm + ' mm back up is enough', deep && f.lt === 0 && f.rt === 255, show(f));
+    check('handbrake: after a long slide down, ' + tune.brakeReleaseMm + ' mm back up is enough', deep && f.lt === 0 && f.rt === 255, show(f));
     await sleep(300);
     var noFire = game.frames.slice(before).every(function (x) { return (x.buttons & (1 << B.West)) === 0; });
-    check('brake: coming back up from the brake does not fire', noFire);
+    check('handbrake: coming back up from it does not fire', noFire);
     right.up();
     f = await settle();
     check('pedals: lifting lets go of both', f.lt === 0 && f.rt === 0 && !hasClass('accel'), show(f));
@@ -580,7 +1220,14 @@
     a.move(steer.x - lock, steer.y);
     b.move(pedal.x, pedal.y + slide + 2);
     f = await settle();
-    check('two thumbs: full left and braking together', f.x === -127 && f.lt === 255 && f.rt === 0, show(f));
+    check('two thumbs: full left and the handbrake together', f.x === -127 && f.lt === 255 && f.rt === 0, show(f));
+    a.move(steer.x + lock, steer.y);
+    f = await settle();
+    check('two thumbs: the other way round to full right, with the handbrake still on', f.x === 127 && f.lt === 255 && f.rt === 0, show(f));
+    b.move(pedal.x, pedal.y + slide + 2 - (tune.brakeReleaseMm + 0.5) * mm);
+    f = await settle();
+    check('two thumbs: back up to accelerating, still steering fully', f.x === 127 && f.lt === 0 && f.rt === 255, show(f));
+    b.move(pedal.x, pedal.y + slide + 4);
     a.up();
     f = await settle();
     check('two thumbs: lifting one leaves the other', f.x === 0 && f.lt === 255, show(f));
@@ -675,6 +1322,26 @@
       check('vibrate message: the pattern goes to the phone as it is (where the browser can vibrate)',
         typeof real !== 'function' || JSON.stringify(vibrated[0]) === '[100,50,200]', JSON.stringify(vibrated[0]));
       check('getting a pickup buzzes once, not on every state message', typeof real !== 'function' || vibrated.length === 2, vibrated.length + ' buzzes');
+      vibrated.length = 0;
+      var spot = middle('pedal'), down = tune.brakeSlideMm * tune.pxPerMm;
+      var thumb = finger(spot.x, spot.y);
+      var landed = vibrated.length;
+      thumb.move(spot.x, spot.y + down + 2);
+      var pulled = JSON.stringify(vibrated.slice(landed));
+      thumb.move(spot.x + 5, spot.y + down + 20);
+      thumb.move(spot.x, spot.y);
+      var after = vibrated.length;
+      thumb.move(spot.x, spot.y + down + 2);
+      check('the handbrake has a buzz of its own, once each time it comes on', typeof real !== 'function' ||
+        landed === 1 && pulled === '[[18,35,18]]' && after === 2 && vibrated.length === 3, pulled + ', ' + vibrated.length + ' buzzes in all');
+      thumb.up();
+      api.state.feedback = false;
+      vibrated.length = 0;
+      thumb = finger(spot.x, spot.y);
+      thumb.move(spot.x, spot.y + down + 2);
+      check('and none with buzz and sound off', hasClass('brake') && vibrated.length === 0);
+      thumb.up();
+      api.state.feedback = true;
     } catch (e) {
       print('  (could not watch navigator.vibrate here: ' + e.message + ')');
     }
@@ -710,7 +1377,7 @@
     var brake = finger(pedal.x, pedal.y);
     brake.move(pedal.x, pedal.y + tune.brakeSlideMm * mm + 2);
     f = await settle();
-    check('auto-accelerate: sliding down still brakes', f.lt === 255 && f.rt === 0, show(f));
+    check('auto-accelerate: sliding down still pulls the handbrake', f.lt === 255 && f.rt === 0, show(f));
     brake.up();
     game.say({ t: 'layout', layout: 'menu' });
     f = await settle(150);
@@ -726,6 +1393,241 @@
     doc.getElementById('settingsDone').click();
     f = await settle();
     check('auto-accelerate off again: neutral', f.rt === 0 && w.localStorage.getItem('racetastic.autoAccel') === '0', show(f));
+  }
+
+  async function testMethods() {
+    print('\n# control methods');
+    var B = api.Bit, mm = tune.pxPerMm, gear = middle('gear'), f, i, before;
+    async function choose(name) {
+      finger(gear.x, gear.y).up();
+      pick('method', name);
+      doc.getElementById('settingsDone').click();
+      return settle();
+    }
+
+    // Sensitivity, on the thumbs.
+    var steer = middle('steer'), lock = tune.steerLockMm * mm;
+    pick('sensitivity', 'high');
+    var thumb = finger(steer.x, steer.y);
+    thumb.move(steer.x + lock / tune.sensitivities.high, steer.y);
+    f = await settle();
+    var sharp = f.x;
+    thumb.up();
+    pick('sensitivity', 'low');
+    thumb = finger(steer.x, steer.y);
+    thumb.move(steer.x + lock, steer.y);
+    f = await settle();
+    thumb.up();
+    check('steering: sharp reaches full lock sooner, calm later, and it is remembered',
+      sharp === 127 && f.x > 40 && f.x < 120 && w.localStorage.getItem('racetastic.sensitivity') === 'low', sharp + ' and ' + f.x);
+    pick('sensitivity', 'normal');
+
+    // Buttons.
+    f = await choose('buttons');
+    check('buttons: chosen, shown and remembered', doc.body.getAttribute('data-method') === 'buttons' &&
+      w.localStorage.getItem('racetastic.method') === 'buttons' && f.x === 0 && f.rt === 0);
+    var s = box('steer'), p = box('pedal');
+    before = game.frames.length;
+    thumb = finger(s.left + s.width * 0.25, s.top + s.height * 0.6);
+    f = await settle(tune.buttonSteerMs + 80);
+    var first = game.frames[before];   // sent up to 8 ms after the touch, so only looked at now
+    check('buttons: the left arrow steers left, a little at once and fully when held',
+      first && first.x < -30 && first.x > -60 && f.x === -127, first && first.x + ' then ' + f.x);
+    thumb.move(s.left + s.width * 0.8, s.top + s.height * 0.6);
+    f = await settle(tune.buttonSteerMs + 80);
+    var rolled = f.x;
+    thumb.up();
+    f = await settle(160);
+    check('buttons: the thumb rolls over to the right arrow; lifting centres', rolled === 127 && f.x === 0, rolled + ' then ' + f.x);
+    var foot = finger(p.left + p.width * 0.75, p.top + p.height * 0.7);
+    f = await settle();
+    var went = f.rt === 255 && f.lt === 0;
+    foot.move(p.left + p.width * 0.2, p.top + p.height * 0.7);
+    f = await settle();
+    check('buttons: go on the right, handbrake on the left, rolling between them', went && f.lt === 255 && f.rt === 0, show(f));
+    thumb = finger(s.left + s.width * 0.25, s.top + s.height * 0.6);
+    f = await settle(tune.buttonSteerMs + 80);
+    var turning = f.x === -127 && f.lt === 255 && f.rt === 0;
+    thumb.move(s.left + s.width * 0.8, s.top + s.height * 0.6);
+    f = await settle(tune.buttonSteerMs + 80);
+    check('buttons: steers fully both ways with the handbrake on', turning && f.x === 127 && f.lt === 255 && f.rt === 0, show(f));
+    before = game.frames.length;
+    foot.move(p.left + p.width * 0.75, p.top + p.height * 0.7);
+    f = await settle();
+    check('buttons: rolling back to go keeps the steering at full lock all the way', f.rt === 255 && f.lt === 0 &&
+      game.frames.slice(before).every(function (x) { return x.x === 127 && (x.rt === 255 || x.lt === 255); }), show(f));
+    // Resting on the line between them, a pixel to and fro.
+    var line = p.left + p.width * 0.4;
+    foot.move(line - 1, p.top + p.height * 0.7);
+    await settle();
+    before = game.frames.length;
+    for (var wobble = 0; wobble < 6; wobble++) {
+      foot.move(line + (wobble % 2 ? -1 : 1), p.top + p.height * 0.7);
+      await settle(40);
+    }
+    var wobbled = game.frames.slice(before);
+    check('buttons: a thumb resting on the line keeps the handbrake on', wobbled.length > 2 &&
+      wobbled.every(function (x) { return x.lt === 255 && x.rt === 0; }), wobbled.length + ' frames');
+    foot.move(line + (tune.brakeReleaseMm + 1) * mm, p.top + p.height * 0.7);
+    f = await settle();
+    check('buttons: a little past the line it lets go', f.rt === 255 && f.lt === 0, show(f));
+    thumb.up();
+    foot.up();
+    before = game.frames.length;
+    foot = finger(p.left + p.width * 0.5, p.top + p.height * 0.15);
+    f = await settle(200);
+    foot.up();
+    var shot = runOf(game.frames.slice(before), B.West);
+    check('buttons: the top fires once, and keeps driving', shot.runs === 1 && shot.frames >= 3 && f.rt === 255, shot.runs + ' pulse, ' + show(f));
+
+    // One thumb.
+    await choose('one');
+    p = box('pedal');
+    check('one thumb: the pad takes the whole screen', box('steer').width === 0 && p.width > 780, Math.round(p.width) + ' px wide');
+    before = game.frames.length;
+    var cx = p.left + p.width * 0.3, cy = p.top + p.height * 0.55;
+    thumb = finger(cx, cy);
+    f = await settle();
+    var going = f.rt === 255 && f.x === 0;
+    thumb.move(cx - lock, cy);
+    f = await settle();
+    check('one thumb: holding drives, sliding sideways steers', going && f.x === -127 && f.rt === 255, show(f));
+    thumb.move(cx - lock, cy + tune.brakeSlideMm * mm + 2);
+    f = await settle();
+    check('one thumb: sliding down pulls the handbrake, still steering', f.lt === 255 && f.rt === 0 && f.x === -127, show(f));
+    thumb.move(cx - lock, cy + 3 * tune.brakeSlideMm * mm);
+    f = await settle();
+    turning = f.x === -127 && f.lt === 255;
+    thumb.move(cx, cy + 3 * tune.brakeSlideMm * mm);
+    f = await settle();
+    check('one thumb: a long slide down moves neither the steering nor its centre', turning && f.x === 0 && f.lt === 255, show(f));
+    thumb.move(cx + lock, cy + 3 * tune.brakeSlideMm * mm);
+    f = await settle();
+    turning = f.x === 127 && f.lt === 255 && f.rt === 0;
+    thumb.move(cx + lock, cy + (3 * tune.brakeSlideMm - tune.brakeReleaseMm - 0.5) * mm);
+    f = await settle();
+    check('one thumb: full right with the handbrake on, and back up to accelerating still steering', turning &&
+      f.x === 127 && f.lt === 0 && f.rt === 255, show(f));
+    thumb.up();
+    f = await settle();
+    check('one thumb: lifting lets go of everything', f.x === 0 && f.lt === 0 && f.rt === 0, show(f));
+    var quiet = runOf(game.frames.slice(before), B.West).runs;
+    before = game.frames.length;
+    thumb = finger(cx, cy);
+    await sleep(300);
+    for (i = 1; i <= 4; i++) { await sleep(10); thumb.move(cx + i * 5 * mm, cy - i * 2 * mm); }
+    await sleep(250);
+    thumb.up();
+    var swerve = runOf(game.frames.slice(before), B.West).runs;
+    before = game.frames.length;
+    thumb = finger(cx, cy);
+    await sleep(300);
+    for (i = 1; i <= 4; i++) { await sleep(10); thumb.move(cx, cy - i * 4 * mm); }
+    thumb.up();
+    await sleep(250);
+    shot = runOf(game.frames.slice(before), B.West);
+    check('one thumb: a flick up fires; a hasty swerve does not', quiet === 0 && swerve === 0 && shot.runs === 1, swerve + ' and ' + shot.runs + ' pulses');
+
+    // Tilt: the angle.
+    var a = 20 * Math.PI / 180, sin = 9.8 * Math.sin(a), cos = 9.8 * Math.cos(a);
+    var near = function (value, wanted) { return Math.abs(value - wanted) < 0.1; };
+    check('tilt: turned 20 degrees to the right reads the same whichever way the screen is turned',
+      near(api.tiltDegrees({ x: -sin, y: cos, z: 0 }, 0), 20) && near(api.tiltDegrees({ x: cos, y: sin, z: 0 }, 90), 20) &&
+      near(api.tiltDegrees({ x: -cos, y: -sin, z: 0 }, -90), 20) && near(api.tiltDegrees({ x: -cos, y: -sin, z: 0 }, 270), 20) &&
+      near(api.tiltDegrees({ x: sin, y: -cos, z: 0 }, 180), 20));
+    check('tilt: also with the phone lying flat', near(api.tiltDegrees({ x: 0, y: sin, z: cos }, 90), 20));
+
+    // Tilt on the plain page.
+    api.state.secure = false;
+    await choose('thumbs');
+    finger(gear.x, gear.y).up();
+    pick('method', 'tilt');
+    check('tilt on the plain page: offers the secure page and changes nothing yet', hasClass('ask-secure') &&
+      box('openSecure').width > 0 && api.state.method === 'thumbs' && w.localStorage.getItem('racetastic.method') === 'thumbs');
+    var url = api.pageUrl('https', 'tilt');
+    check('the secure page gets the id, name and choices', url.indexOf('https://') === 0 &&
+      url.indexOf('#id=' + w.localStorage.getItem('racetastic.id') + '&name=Tester&method=tilt&sensitivity=normal') > 0, url);
+    doc.getElementById('settingsDone').click();
+
+    // Tilt on the secure page.
+    api.state.secure = true;
+    allowMotion();
+    await choose('tilt');
+    check('tilt: until there are readings the thumbs steer', doc.body.getAttribute('data-method') === 'thumbs');
+    f = await holdWheel(0);
+    check('tilt: held level is straight', doc.body.getAttribute('data-method') === 'tilt' && f.x === 0, show(f));
+    f = await holdWheel(tune.tiltLockDeg / 2);
+    var part = f.x;
+    f = await holdWheel(tune.tiltLockDeg + 2);
+    var full = f.x;
+    f = await holdWheel(-tune.tiltLockDeg - 2);
+    check('tilt: right is right, more is more, left is left', part > 20 && part < 90 && full === 127 && f.x === -127, [part, full, f.x].join(', '));
+    await holdWheel(0);
+    before = game.frames.length;
+    var began = performance.now();
+    await holdWheel(5);
+    var rate = (game.frames.length - before) * 1000 / (performance.now() - began);
+    check('tilt: still about 60 frames a second', rate > 52 && rate < 68, Math.round(rate) + ' a second');
+    s = middle('steer'); p = middle('pedal');
+    foot = finger(p.x, p.y);
+    f = await settle();
+    went = f.rt === 255;
+    thumb = finger(s.x, s.y);
+    f = await settle();
+    check('tilt: the right thumb drives, the left one is the handbrake', went && f.lt === 255 && f.rt === 0, show(f));
+    f = await holdWheel(tune.tiltLockDeg + 2);
+    turning = f.x === 127 && f.lt === 255 && f.rt === 0;
+    f = await holdWheel(-tune.tiltLockDeg - 2);
+    check('tilt: steers fully both ways with the handbrake on', turning && f.x === -127 && f.lt === 255 && f.rt === 0, show(f));
+    thumb.up();
+    f = await settle();
+    check('tilt: letting go of the handbrake accelerates again, still steering', f.x === -127 && f.lt === 0 && f.rt === 255, show(f));
+    foot.move(p.x, p.y + tune.brakeSlideMm * mm + 2);
+    f = await settle();
+    check('tilt: sliding the right thumb down pulls the handbrake as well', f.x === -127 && f.lt === 255 && f.rt === 0, show(f));
+    foot.up();
+    await holdWheel(12);
+    finger(gear.x, gear.y).up();
+    doc.getElementById('centre').click();
+    doc.getElementById('settingsDone').click();
+    f = await holdWheel(12);
+    check('tilt: "This is straight" makes this angle the middle', f.x === 0 && Number(w.localStorage.getItem('racetastic.tiltCentre')) > 10, show(f));
+    await choose('thumbs');
+    turnWheel(28);
+    f = await settle();
+    check('back to the thumbs: tilting does nothing', f.x === 0 && doc.body.getAttribute('data-method') === 'thumbs', show(f));
+    finger(gear.x, gear.y).up();
+    pick('method', 'tilt');
+    // The page gives up after 2 s. On pretend time its clock can fall a little behind this one's, as the
+    // browser asks for the sensors on the real clock.
+    var asked = performance.now();
+    while (api.state.motion === 'waiting' && performance.now() - asked < 5000) { await sleep(100); }
+    check('tilt without a sensor: says so, and the thumbs steer', api.state.motion === 'none' &&
+      doc.body.getAttribute('data-method') === 'thumbs' && /no motion/.test(doc.getElementById('how').textContent),
+      Math.round(performance.now() - asked) + ' ms');
+    pick('method', 'thumbs');
+    doc.getElementById('settingsDone').click();
+    await settle();
+  }
+
+  async function testCarried() {
+    print('\n# coming from the other page');
+    var url = api.pageUrl('https', 'buttons').replace(/^.*#/, '#').replace('sensitivity=normal', 'sensitivity=high') + '&rubbish=1&feedback=7';
+    w.localStorage.clear();
+    var id = /id=([0-9a-f]{32})/.exec(url)[1];
+    w.location.hash = url;
+    await new Promise(function (resolve) {
+      frame.onload = resolve;
+      w.location.reload();
+    });
+    w = frame.contentWindow;
+    doc = w.document;
+    api = w.RacetasticController;
+    check('takes over id, name and choices, and cleans the address', w.localStorage.getItem('racetastic.id') === id &&
+      doc.getElementById('name').value === 'Tester' && api.state.method === 'buttons' && api.state.sensitivity === 'high' &&
+      doc.getElementById('controlsName').textContent === 'Buttons' && w.location.hash === '', w.location.href);
+    doc.getElementById('controls').click();
+    check('the join screen opens the same menu', box('settings').width > 0 && box('leave').width === 0);
   }
 
   async function testPortrait() {
@@ -896,12 +1798,16 @@
       await testEncoding();
       await testJoin();
       await testMenu();
+      await testCars();
+      await testTracks();
       await testDrive();
       await testRaceState();
       await testSettings();
+      await testMethods();
       await testPortrait();
       await testReconnect();
       await testFull();
+      await testCarried();
       check('no script errors in the page', errors.length === 0, errors.join(' | '));
     } catch (e) {
       failed++;

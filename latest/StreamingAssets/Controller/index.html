@@ -13,7 +13,18 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="controller.css">
 </head>
-<body data-screen="connect" data-layout="menu" data-link="idle">
+<body data-screen="connect" data-layout="menu" data-link="idle" data-method="thumbs">
+
+<!-- Pictures used in several places. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" xmlns:xlink="http://www.w3.org/1999/xlink"><defs>
+  <g id="cog"><path fill-rule="evenodd" d="M12 4.5a7.5 7.5 0 1 0 0 15a7.5 7.5 0 1 0 0-15zM12 8.7a3.3 3.3 0 1 1 0 6.6a3.3 3.3 0 1 1 0-6.6z"/><path d="M10.3 1.5h3.4l.6 4h-4.6zM10.3 22.5h3.4l.6-4h-4.6z"/><path d="M10.3 1.5h3.4l.6 4h-4.6zM10.3 22.5h3.4l.6-4h-4.6z" transform="rotate(60 12 12)"/><path d="M10.3 1.5h3.4l.6 4h-4.6zM10.3 22.5h3.4l.6-4h-4.6z" transform="rotate(120 12 12)"/></g>
+  <path id="phoneFrame" fill-rule="evenodd" d="M6 2h52a5 5 0 0 1 5 5v22a5 5 0 0 1-5 5H6a5 5 0 0 1-5-5V7a5 5 0 0 1 5-5zM6 4.5A2.5 2.5 0 0 0 3.5 7v22A2.5 2.5 0 0 0 6 31.5h52a2.5 2.5 0 0 0 2.5-2.5V7A2.5 2.5 0 0 0 58 4.5z"/>
+  <g id="handbrakeSign"><g transform="translate(29.5 17.5) rotate(55) scale(.9)"><path d="M-3.5-15h7L5.3-9H7.5V-10.5a1.5 1.5 0 0 1 1.5-1.5h2.5a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5H9a1.5 1.5 0 0 1-1.5-1.5V-6H6.2l.3 1V6.5H8v-2a1.5 1.5 0 0 1 1.5-1.5h3a1.5 1.5 0 0 1 1.5 1.5v7a1.5 1.5 0 0 1-1.5 1.5h-3a1.5 1.5 0 0 1-1.5-1.5v-2H5.5l-1 2.5h-9l-1-2.5H-8v2a1.5 1.5 0 0 1-1.5 1.5h-3a1.5 1.5 0 0 1-1.5-1.5v-7a1.5 1.5 0 0 1 1.5-1.5h3a1.5 1.5 0 0 1 1.5 1.5v2h1.5V-5l.3-1H-7.5v1.5a1.5 1.5 0 0 1-1.5 1.5h-2.5a1.5 1.5 0 0 1-1.5-1.5v-6a1.5 1.5 0 0 1 1.5-1.5H-9a1.5 1.5 0 0 1 1.5 1.5V-9h2.2z"/></g><path d="M11 16.5C5 23 2.5 32 3.5 44h5C8 34 9.5 26.5 14.8 20.2zM22.5 32.5C18.5 35.5 16.5 39.5 16 44h5.2c.5-3 1.8-5.5 4.5-7.7z"/></g>
+  <g id="backSign"><path fill-rule="evenodd" d="M3 24a21 21 0 1 0 42 0a21 21 0 1 0 -42 0zM20 11.5v5h8a9.5 9.5 0 0 1 0 19H16v-4.5h12a5 5 0 0 0 0-10h-8v5l-9-7.25z"/></g>
+  <g id="tickSign"><path fill-rule="evenodd" d="M3 24a21 21 0 1 0 42 0a21 21 0 1 0 -42 0zM12 24.5l4-4 5.5 5.5 10.5-10.5 4 4L21.5 34z"/></g>
+  <g id="carSign"><path fill-rule="evenodd" d="M3 31v-7a2 2 0 0 1 2-2l6-1 7-8h13l8 8 5 1a2 2 0 0 1 2 2v7h-4.5a6 6 0 0 0-11 0h-13a6 6 0 0 0-11 0zM20 16.5l-4.5 5h8.5v-5zM27.5 16.5v5h9l-5-5z"/><circle cx="12" cy="33" r="5"/><circle cx="36" cy="33" r="5"/></g>
+  <path id="trackSign" fill-rule="evenodd" d="M17 9h14a15 15 0 0 1 0 30H17a15 15 0 0 1 0-30zm0 7.5a7.5 7.5 0 0 0 0 15h14a7.5 7.5 0 0 0 0-15zM22.5 31.5h3v7.5h-3z"/>
+</defs></svg>
 
 <!-- Keeps the screen awake while it plays; the script feeds it from a canvas. It sits under everything. -->
 <video id="awake" muted playsinline webkit-playsinline disablepictureinpicture disableremoteplayback aria-hidden="true" tabindex="-1"></video>
@@ -30,10 +41,12 @@
       <button id="join" type="submit">JOIN</button>
     </div>
     <div class="options">
+      <button type="button" id="joinTilt" class="toggle">Play with tilt again (opens the secure page)</button>
+      <button type="button" id="controls" class="toggle"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#cog" xlink:href="#cog"/></svg><span>Controls: <b id="controlsName">Two thumbs</b></span></button>
       <button type="button" class="toggle" data-setting="autoAccel" aria-pressed="false"><span class="switch"></span>Auto-accelerate</button>
       <button type="button" class="toggle" data-setting="feedback" aria-pressed="true"><span class="switch"></span>Buzz and sound</button>
     </div>
-    <p class="note">Hold the phone sideways. Left thumb steers, right thumb drives.</p>
+    <p class="note" id="howJoin"></p>
     <p class="note" id="homeHint">For a full screen: Share, then Add to Home Screen.</p>
   </form>
 </main>
@@ -46,7 +59,12 @@
   <div id="drive" class="layout">
     <div id="steer" class="zone">
       <!-- Steer: slide left or right. -->
-      <svg class="glyph" viewBox="0 0 48 48" aria-hidden="true"><path d="M3 24l16-13v26zM45 24L29 37V11z"/></svg>
+      <svg class="glyph slide" viewBox="0 0 48 48" aria-hidden="true"><path d="M3 24l16-13v26zM45 24L29 37V11z"/></svg>
+      <!-- Buttons: hold a side to steer. -->
+      <div class="half left"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M8 24L34 6v36z"/></svg></div>
+      <div class="half right"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M40 24L14 42V6z"/></svg></div>
+      <!-- Tilt: the phone steers, and this half is the handbrake. -->
+      <svg class="glyph brakes" viewBox="0 0 48 48" aria-hidden="true"><use href="#handbrakeSign" xlink:href="#handbrakeSign"/></svg>
       <div id="steerMark" class="mark"><i class="rail"></i><i class="hub"></i><i id="steerKnob" class="knob"></i></div>
     </div>
     <div id="pedal" class="zone">
@@ -55,44 +73,106 @@
         <svg class="flick" viewBox="0 0 48 48" aria-hidden="true"><path d="M24 12l18 18-6 6-12-12-12 12-6-6z"/></svg>
         <svg class="fire" viewBox="0 0 48 48" aria-hidden="true"><g transform="rotate(-45 24 24)"><path d="M11 18h18c7 0 13 6 13 6s-6 6-13 6H11z"/><path d="M6 12h6l7 6h-8zM6 36h6l7-6h-8z"/><rect x="5" y="21" width="4" height="6" rx="1"/></g></svg>
       </div>
-      <!-- Hold to go; while braking, the brake sign instead. -->
+      <!-- Buttons: handbrake on the left, go on the right, fire along the top. -->
+      <div class="part brakePart"><svg viewBox="0 0 48 48" aria-hidden="true"><use href="#handbrakeSign" xlink:href="#handbrakeSign"/></svg></div>
+      <div class="part goPart"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M8 20v10l16-12 16 12V20L24 8zM8 38v10l16-12 16 12V38L24 26z" transform="translate(0 -4)"/></svg></div>
+      <div class="part firePart"><svg viewBox="0 0 48 48" aria-hidden="true"><g transform="rotate(-45 24 24)"><path d="M11 18h18c7 0 13 6 13 6s-6 6-13 6H11z"/><path d="M6 12h6l7 6h-8zM6 36h6l7-6h-8z"/><rect x="5" y="21" width="4" height="6" rx="1"/></g></svg></div>
+      <!-- One thumb: it steers as well. -->
+      <svg class="glyph steers" viewBox="0 0 120 48" aria-hidden="true"><path d="M3 24l16-13v26zM117 24l-16 13V11z"/></svg>
+      <!-- Hold to go; with the handbrake on, its sign instead: a kart that slides. -->
       <svg class="glyph go" viewBox="0 0 48 48" aria-hidden="true"><path d="M8 20v10l16-12 16 12V20L24 8zM8 38v10l16-12 16 12V38L24 26z" transform="translate(0 -4)"/></svg>
-      <svg class="glyph stop" viewBox="0 0 48 48" aria-hidden="true"><path fill-rule="evenodd" d="M11 24a13 13 0 1 0 26 0a13 13 0 1 0 -26 0zM14.5 24a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0z"/><rect x="22.25" y="17" width="3.5" height="9" rx="1"/><circle cx="24" cy="29.5" r="2"/><path d="M9.86 38.14A20 20 0 0 1 9.86 9.86L12.33 12.33A16.5 16.5 0 0 0 12.33 35.67zM38.14 38.14A20 20 0 0 0 38.14 9.86L35.67 12.33A16.5 16.5 0 0 1 35.67 35.67z"/></svg>
-      <!-- Slide down to brake. -->
+      <svg class="glyph stop" viewBox="0 0 48 48" aria-hidden="true"><use href="#handbrakeSign" xlink:href="#handbrakeSign"/></svg>
+      <!-- Slide down for the handbrake. -->
       <div class="hint">
         <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 36L6 18l6-6 12 12 12-12 6 6z"/></svg>
-        <svg viewBox="0 0 48 48" aria-hidden="true"><path fill-rule="evenodd" d="M11 24a13 13 0 1 0 26 0a13 13 0 1 0 -26 0zM14.5 24a9.5 9.5 0 1 0 19 0a9.5 9.5 0 1 0 -19 0z"/><rect x="22.25" y="17" width="3.5" height="9" rx="1"/><circle cx="24" cy="29.5" r="2"/><path d="M9.86 38.14A20 20 0 0 1 9.86 9.86L12.33 12.33A16.5 16.5 0 0 0 12.33 35.67zM38.14 38.14A20 20 0 0 0 38.14 9.86L35.67 12.33A16.5 16.5 0 0 1 35.67 35.67z"/></svg>
+        <svg viewBox="0 0 48 48" aria-hidden="true"><use href="#handbrakeSign" xlink:href="#handbrakeSign"/></svg>
       </div>
-      <div id="pedalMark" class="mark"><i class="ring"></i><i class="line"></i><i id="pedalKnob" class="knob"></i></div>
+      <div id="pedalMark" class="mark"><i class="rail"></i><i class="ring"></i><i class="line"></i><i id="pedalKnob" class="knob"></i></div>
       <div id="fireFlash" class="wash"></div>
     </div>
+    <div id="tiltBar" class="tiltRail" aria-hidden="true"><i id="tiltKnob"></i></div>
     <div id="respawn" role="button" aria-label="Respawn"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M39.97 30.81A17 17 0 1 1 34.93 11.98L31.39 16.19A11.5 11.5 0 1 0 34.81 28.93z"/><path d="M28.5 19.63L37.82 8.53 42.32 21.84z"/></svg></div>
   </div>
 
   <div id="menu" class="layout">
     <div id="menuPad" class="zone">
       <!-- Swipe to move (the arrows), tap to choose (the tick). -->
-      <svg class="glyph wide" viewBox="0 0 96 96" aria-hidden="true"><path d="M48 2l11 14H37zM48 94L37 80h22zM2 48l14-11v22zM94 48L80 59V37z"/><g transform="translate(24 24)"><path fill-rule="evenodd" d="M3 24a21 21 0 1 0 42 0a21 21 0 1 0 -42 0zM12 24.5l4-4 5.5 5.5 10.5-10.5 4 4L21.5 34z"/></g></svg>
+      <svg class="glyph wide" viewBox="0 0 96 96" aria-hidden="true"><path d="M48 2l11 14H37zM48 94L37 80h22zM2 48l14-11v22zM94 48L80 59V37z"/><g transform="translate(24 24)"><use href="#tickSign" xlink:href="#tickSign"/></g></svg>
       <svg id="swipeAck" viewBox="0 0 48 48" aria-hidden="true"><path d="M24 6 L42 28 H30 V42 H18 V28 H6 Z"/></svg>
       <i id="tapAck"></i>
     </div>
-    <div id="back" role="button" aria-label="Back"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill-rule="evenodd" d="M3 24a21 21 0 1 0 42 0a21 21 0 1 0 -42 0zM20 11.5v5h8a9.5 9.5 0 0 1 0 19H16v-4.5h12a5 5 0 0 0 0-10h-8v5l-9-7.25z"/></svg></div>
+    <div id="back" class="back" role="button" aria-label="Back"><svg viewBox="0 0 48 48" aria-hidden="true"><use href="#backSign" xlink:href="#backSign"/></svg></div>
+  </div>
+
+  <!-- The picker, for the cars and for the vote on the track: the one in view on the left, all of them on
+       the right. The script fills in both. -->
+  <div id="picker" class="layout">
+    <div id="pickPane">
+      <!-- Swipe, or tap an arrow, for the one beside this one. -->
+      <div id="pickView">
+        <svg class="blank ofCars" viewBox="0 0 48 48" aria-hidden="true"><use href="#carSign" xlink:href="#carSign"/></svg>
+        <svg class="blank ofTracks" viewBox="0 0 48 48" aria-hidden="true"><use href="#trackSign" xlink:href="#trackSign"/></svg>
+        <img id="pickPicture" alt="" draggable="false">
+        <svg class="aside left" viewBox="0 0 48 48" aria-hidden="true"><path d="M30 5l7 7-12 12 12 12-7 7-19-19z"/></svg>
+        <svg class="aside right" viewBox="0 0 48 48" aria-hidden="true"><path d="M18 5l-7 7 12 12-12 12 7 7 19-19z"/></svg>
+        <svg class="pickTick" viewBox="0 0 48 48" aria-hidden="true"><use href="#tickSign" xlink:href="#tickSign"/></svg>
+        <!-- How many voted for it. The script puts a copy on every tile. -->
+        <div id="pickVotes" class="votes"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M5 25l8-8 8 8 15-15 8 8-23 23z"/></svg><b></b></div>
+        <!-- It has won the vote. -->
+        <svg class="trophy" viewBox="0 0 48 48" aria-hidden="true"><path d="M13 5h22v13a11 11 0 0 1-22 0z"/><path d="M14 8H5v5a9 9 0 0 0 9 9v-4.5a4.5 4.5 0 0 1-4.5-4.5v-.5H14zM34 8h9v5a9 9 0 0 1-9 9v-4.5a4.5 4.5 0 0 0 4.5-4.5v-.5H34z"/><rect x="21" y="27" width="6" height="10"/><rect x="13" y="36" width="22" height="7" rx="2"/></svg>
+      </div>
+      <div id="pickName"></div>
+      <!-- A car: speed, acceleration and handling, each a bar of five steps, as on the TV. -->
+      <div class="ratings ofCars">
+        <div id="carSpeed" class="rating" data-level="0"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M9.86 40.14A20 20 0 1 1 38.14 40.14L34.25 36.25A14.5 14.5 0 1 0 13.75 36.25z"/><path d="M21.5 23.5l13-10-8 14.5z"/><circle cx="24" cy="26" r="4.5"/></svg><i></i><i></i><i></i><i></i><i></i></div>
+        <div id="carAcceleration" class="rating" data-level="0"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M4 8h10l12 16-12 16H4l12-16zM22 8h10l12 16-12 16H22l12-16z"/></svg><i></i><i></i><i></i><i></i><i></i></div>
+        <div id="carHandling" class="rating" data-level="0"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill-rule="evenodd" d="M3 24a21 21 0 1 0 42 0a21 21 0 1 0 -42 0zM8.5 24a15.5 15.5 0 1 0 31 0a15.5 15.5 0 1 0 -31 0z"/><circle cx="24" cy="24" r="5.5"/><rect x="5" y="21.25" width="38" height="5.5"/><rect x="21.25" y="24" width="5.5" height="19"/></svg><i></i><i></i><i></i><i></i><i></i></div>
+      </div>
+      <!-- A track: the number of laps. -->
+      <div class="laps ofTracks"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="6" y="4" width="4" height="40" rx="1.5"/><path fill-rule="evenodd" d="M10 6h32v24H10zm1.5 1.5v21h29v-21z"/><path d="M10 6h8v8h-8zM26 6h8v8h-8zM18 14h8v8h-8zM34 14h8v8h-8zM10 22h8v8h-8zM26 22h8v8h-8z"/></svg><b id="trackLaps"></b></div>
+      <div class="pickButtons">
+        <div id="pickBack" class="back" role="button" aria-label="Back"><svg viewBox="0 0 48 48" aria-hidden="true"><use href="#backSign" xlink:href="#backSign"/></svg></div>
+        <div id="choose" role="button" aria-label="Choose this one" aria-pressed="false"><svg viewBox="0 0 48 48" aria-hidden="true"><use href="#tickSign" xlink:href="#tickSign"/></svg></div>
+      </div>
+    </div>
+    <div id="carGrid" class="grid ofCars"></div>
+    <div id="trackGrid" class="grid ofTracks"></div>
   </div>
 
   <div id="pause" class="corner" role="button" aria-label="Pause">
     <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
   </div>
-  <div id="gear" class="corner" role="button" aria-label="Settings">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="2" rx="1"/><circle cx="9" cy="7" r="3"/><rect x="3" y="16" width="18" height="2" rx="1"/><circle cx="15" cy="17" r="3"/></svg>
+  <div id="gear" class="corner" role="button" aria-label="Controller menu">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#cog" xlink:href="#cog"/></svg>
   </div>
   <div id="tag"></div>
 </div>
 
-<!-- Settings, opened from the corner of the controller -->
+<!-- The controller menu, opened from the corner of the controller and from the join screen -->
 <div id="settings" class="overlay">
-  <div class="card">
-    <button type="button" class="toggle" data-setting="autoAccel" aria-pressed="false"><span class="switch"></span>Auto-accelerate</button>
-    <button type="button" class="toggle" data-setting="feedback" aria-pressed="true"><span class="switch"></span>Buzz and sound</button>
+  <div class="card" role="dialog" aria-label="Controller menu">
+    <div class="tiles">
+      <button type="button" class="tile" data-method-pick="thumbs" aria-pressed="true"><svg viewBox="0 0 64 36" aria-hidden="true"><use href="#phoneFrame" xlink:href="#phoneFrame"/><path d="M8 18l6-5v10zM28 18l-6 5V13zM41 20l7-6 7 6v4l-7-6-7 6z"/></svg>Two thumbs</button>
+      <button type="button" class="tile" data-method-pick="tilt" aria-pressed="false"><svg viewBox="0 0 64 36" aria-hidden="true"><g transform="rotate(-16 32 18) translate(9.6 5.4) scale(.7)"><use href="#phoneFrame" xlink:href="#phoneFrame"/></g><path d="M2 12l5-7 4 8zM62 24l-5 7-4-8z"/></svg>Tilt</button>
+      <button type="button" class="tile" data-method-pick="buttons" aria-pressed="false"><svg viewBox="0 0 64 36" aria-hidden="true"><use href="#phoneFrame" xlink:href="#phoneFrame"/><path d="M7 18l8-7v14zM29 18l-8 7V11z"/><rect x="36" y="7" width="21" height="7" rx="2"/><rect x="36" y="17" width="8" height="12" rx="2"/><rect x="47" y="17" width="10" height="12" rx="2"/></svg>Buttons</button>
+      <button type="button" class="tile" data-method-pick="one" aria-pressed="false"><svg viewBox="0 0 64 36" aria-hidden="true"><use href="#phoneFrame" xlink:href="#phoneFrame"/><circle cx="32" cy="18" r="5"/><path d="M14 18l7-5v10zM50 18l-7 5V13zM32 6l4 5h-8zM32 30l-4-5h8z"/></svg>One thumb</button>
+    </div>
+    <p id="how"></p>
+    <button type="button" id="openSecure" class="solid">Open the secure page</button>
+    <div class="tiltRow">
+      <div class="tiltRail" aria-hidden="true"><i id="tiltDot"></i></div>
+      <button type="button" id="centre" class="plain">This is straight</button>
+    </div>
+    <div class="pickRow" role="group" aria-label="Steering">
+      <span>Steering</span>
+      <button type="button" class="pick" data-sensitivity-pick="low" aria-pressed="false">Calm</button>
+      <button type="button" class="pick" data-sensitivity-pick="normal" aria-pressed="true">Normal</button>
+      <button type="button" class="pick" data-sensitivity-pick="high" aria-pressed="false">Sharp</button>
+    </div>
+    <div class="toggles">
+      <button type="button" class="toggle" data-setting="autoAccel" aria-pressed="false"><span class="switch"></span>Auto-accelerate</button>
+      <button type="button" class="toggle" data-setting="feedback" aria-pressed="true"><span class="switch"></span>Buzz and sound</button>
+    </div>
     <div class="cardRow">
       <button type="button" id="leave" class="plain">Leave</button>
       <button type="button" id="fullscreen" class="plain">Full screen</button>
@@ -106,6 +186,7 @@
   <div class="card">
     <div class="spinner"></div>
     <div id="linkText">Connecting&hellip;</div>
+    <button type="button" id="linkPlain" class="solid">Play without tilt</button>
     <button type="button" id="linkLeave" class="plain">Change name</button>
   </div>
 </div>
