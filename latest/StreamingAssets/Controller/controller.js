@@ -34,7 +34,7 @@
   var Bit = {
     South: 0,          // A: choose
     East: 1,           // B: back
-    West: 2,           // X: use pickup
+    West: 2,           // X: fire the pickup ahead
     North: 3,          // Y: respawn
     Start: 4,          // pause
     Select: 5,
@@ -42,7 +42,7 @@
     DpadDown: 7,
     DpadLeft: 8,
     DpadRight: 9,
-    LeftShoulder: 10,
+    LeftShoulder: 10,  // fire the pickup backwards
     RightShoulder: 11
   };
   var BitCount = 12;
@@ -77,22 +77,26 @@
   var SteerLockMm = 10;
   // Part of the lock distance around the centre that gives no steering.
   var SteerDeadZone = 0.06;
-  // Above 1 makes the middle of the range gentler than a straight ramp, for small corrections.
-  var SteerExponent = 1.4;
-  // Pedals: sliding this far down from where the thumb landed pulls the handbrake. Sliding up moves
-  // that starting point up with the thumb, and sliding further down drags it along, so the handbrake is
-  // always this far below the highest point and lets go after BrakeReleaseMm back up.
+  // Below 1 a little steering does more than its share: a quarter of the way gives 28 %. Above 1 it does less.
+  var SteerExponent = 0.8;
+  // The handbrake on the steering thumb (two thumbs without auto-accelerate): sliding this far down from
+  // where the thumb landed pulls it. Sliding up moves that starting point up with the thumb, and sliding
+  // further down drags it along, so the handbrake is always this far below the highest point and lets go
+  // after BrakeReleaseMm back up.
   var BrakeSlideMm = 8;
   var BrakeReleaseMm = 3;
-  // Fire: an upward move at least this fast, over at least this distance, within this time.
-  // Only travel above the pedals' starting point counts, so coming back up from the handbrake is
-  // not a flick.
-  var FlickSpeedMmPerS = 200;
-  var FlickMinTravelMm = 6;
-  var FlickWindowMs = 100;
-  // No second flick this soon after one, and none this soon after letting go of the handbrake.
-  var FlickRearmMs = 250;
-  var FlickAfterBrakeMs = 200;
+  // Fire: the right thumb slides at least this far up (ahead) or down (backwards) within this time, and
+  // more up or down than sideways. A thumb that rests and slowly drifts never gets there.
+  var FireSlideMm = 6;
+  var FireWindowMs = 220;
+  // After firing, the thumb must lie still for this long, or lift, before it can fire again. So going back
+  // to where it was does not fire the other way. Still is: within this distance.
+  var FireRestMs = 200;
+  var StillMm = 1.5;
+  // The right thumb as the handbrake (auto-accelerate): with a pickup in hand the brake waits this long, to
+  // see whether the thumb lies still or is on its way to fire, which should not brake. Without one it does
+  // not wait.
+  var BrakeWaitMs = 90;
   // Menu: moving this far is a swipe (one step per touch); lifting before that is a tap.
   var SwipeMm = 6;
   // The corner buttons act on lifting the thumb, and only if it has not wandered further than this.
@@ -115,13 +119,25 @@
 
   /* ===== The control methods ===== */
 
-  // What the controller menu offers. Each is one way to give the same steering, pedals and fire.
-  var SlideTip = ' Steer with the handbrake on to slide round a tight turn.';
+  // What the controller menu offers. Each is one way to give the same steering, pedals and fire. Who holds
+  // the accelerator changes with auto-accelerate, and so do the words.
+  var SlideTip = ' Steer with the handbrake on to slide round a tight turn. Keep holding it to back up.';
   var Methods = {
-    thumbs: { name: 'Two thumbs', how: 'Left thumb slides to steer. Right thumb holds to drive: slide down for the handbrake, flick up to fire.' + SlideTip },
-    tilt: { name: 'Tilt', how: 'Turn the phone like a wheel. Right thumb drives, left thumb is the handbrake, flick the right one up to fire.' + SlideTip },
-    buttons: { name: 'Buttons', how: 'Hold an arrow on the left half to steer. On the right: handbrake, go, and fire along the top.' + SlideTip },
-    one: { name: 'One thumb', how: 'One thumb anywhere: hold to drive, slide sideways to steer, down for the handbrake, flick up to fire.' + SlideTip }
+    thumbs: {
+      name: 'Two thumbs',
+      auto: 'Left thumb slides to steer. Right thumb: hold for the handbrake, slide up to fire ahead, down to fire backwards.' + SlideTip,
+      manual: 'Left thumb slides to steer, and down for the handbrake. Right thumb: hold to drive, slide up to fire ahead, down to fire backwards.' + SlideTip
+    },
+    tilt: {
+      name: 'Tilt',
+      auto: 'Turn the phone like a wheel. Right thumb: hold for the handbrake, slide up to fire ahead, down to fire backwards.' + SlideTip,
+      manual: 'Turn the phone like a wheel. Left thumb is the handbrake, right thumb drives: slide it up to fire ahead, down to fire backwards.' + SlideTip
+    },
+    buttons: {
+      name: 'Buttons',
+      auto: 'Hold an arrow on the left half to steer. On the right: the handbrake, and along the top fire backwards and ahead.' + SlideTip,
+      manual: 'Hold an arrow on the left half to steer. On the right: handbrake and go, and along the top fire backwards and ahead.' + SlideTip
+    }
   };
   var DefaultMethod = 'thumbs';
   // How sharply steering answers: the thumb travel, tilt and time to full lock are divided by this.
@@ -142,7 +158,7 @@
   var ButtonSteerMs = 220;
   var ButtonCentreMs = 90;
   // The right half: this much of its height, from the top, fires; of its width, from the left, is the
-  // handbrake.
+  // handbrake, and above that fires backwards. With auto-accelerate the handbrake has the whole width.
   var ButtonFireHeight = 0.36;
   var ButtonBrakeWidth = 0.4;
 
@@ -163,12 +179,20 @@
 
   /* ===== Feedback ===== */
 
-  var TickBuzzMs = 8;
-  var FireBuzz = [25];
-  var ItemBuzz = [40, 60, 40];
+  // A phone's motor needs a few hundredths of a second to get going, so much less than 40 ms is not felt.
+  var TickBuzzMs = 40;
+  var FireBuzz = [70];
+  var ItemBuzz = [70, 60, 70];
   var RespawnBuzz = [90, 70, 90];
   // Played as the handbrake comes on, so that the thumb knows without a look.
-  var HandbrakeBuzz = [18, 35, 18];
+  var HandbrakeBuzz = [45, 40, 45];
+  // Played when buzz and sound are switched on, to try them: the game's own for a hit.
+  var TryBuzz = [400];
+  // Chrome on Android 13 and later takes a pulse of up to a second for touch feedback, and drops it on a
+  // phone where that is switched off; a longer one always plays. So a single pulse from the game starts
+  // out this long, and a tiny one that takes its place ends it in time. Where touch feedback is off the
+  // tiny one is dropped, and the long one runs out.
+  var SureBuzzMs = 1010;
   var MaxBuzzEntries = 16;
   var MaxBuzzMs = 5000;
   // Sounds for phones that cannot vibrate: [frequency Hz, length ms, loudness 0..1] in turn.
@@ -180,10 +204,12 @@
     handbrake: [[520, 40, 0.06], [390, 60, 0.06]]
   };
   var VoiceGapMs = 30;
-  // The game's own buzzes become a low note per "on" time.
-  var GameNoteHz = 150;
-  var GameNoteMaxMs = 250;
-  var GameNoteGain = 0.09;
+  // The game's own buzzes become a thump per "on" time: a note that falls from the first to the second
+  // pitch. A phone's speaker gives next to nothing below about 160 Hz.
+  var ThumpFromHz = 420;
+  var ThumpToHz = 160;
+  var ThumpMaxMs = 450;
+  var ThumpGain = 0.7;
   // How long the mark of a gesture (the "flash" class) stays on its element. Longer than the
   // longest one-shot animation in controller.css.
   var FlashMs = 400;
@@ -323,7 +349,7 @@
   }
 
   // Steering from the thumb's offset in lock distances (-1..1): a small dead zone, then a curve
-  // that is gentler near the centre.
+  // that is steeper near the centre.
   function shapeSteer(offset) {
     var size = Math.abs(offset);
     if (size <= SteerDeadZone) {
@@ -339,17 +365,25 @@
   var isIPhone = /iPhone|iPad|iPod/.test(userAgent) ||
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   var isAndroid = /Android/.test(userAgent);
-  var canVibrate = typeof navigator.vibrate === 'function';
+  // Firefox on Android has the function, and answers that it worked, but never vibrates.
+  var canVibrate = typeof navigator.vibrate === 'function' && !/Firefox/.test(userAgent);
 
   function choice(options, value, fallback) {
     return Object.prototype.hasOwnProperty.call(options, value) ? value : fallback;
+  }
+
+  // Auto-accelerate used to be off unless chosen, and a phone may remember that "off" without its player
+  // ever having touched the switch. So each phone starts over once with it on.
+  if (load('controls', '1') !== '2') {
+    save('controls', '2');
+    save('autoAccel', '1');
   }
 
   var state = {
     screen: 'connect',      // 'connect', 'play' or 'full'
     link: 'idle',           // 'idle', 'connecting' (never joined yet), 'open' or 'lost'
     layout: 'menu',         // 'menu', 'drive', 'cars' or 'tracks', as the game last asked
-    player: 0,              // from 1, as the game numbered this phone
+    player: 0,              // from 1, as the TV lists this player; 0 while not in the game
     name: DefaultName,
     item: false,            // the player holds a pickup
     respawn: false,         // the game offers a respawn
@@ -357,7 +391,7 @@
     cars: newList('cars'),
     tracks: newList('tracks'),
     pickNo: 0,              // how many picks were sent on this connection, of both lists together
-    autoAccel: load('autoAccel', '0') === '1',
+    autoAccel: load('autoAccel', '1') === '1',
     feedback: load('feedback', '1') !== '0',
     method: DefaultMethod,  // the control method chosen; see method() for the one in use
     sensitivity: choice(Sensitivities, load('sensitivity', 'normal'), 'normal'),
@@ -372,6 +406,7 @@
     // Counters: render() replays an effect when its counter moved.
     fx: { fire: 0, respawn: 0, pause: 0, back: 0, tap: 0, swipe: 0, choose: 0, step: 0 },
     swipeDir: 'up',
+    fireDir: 'ahead',       // or 'behind'
     stepDir: 'right',       // the side from which the new one in view comes in
     tapX: 0,
     tapY: 0
@@ -609,6 +644,27 @@
     return last(pedalTouches);
   }
 
+  // Whether the right thumb is the handbrake: with two thumbs and with tilt, when the kart accelerates by
+  // itself. The buttons have a place of their own for it.
+  function rightBrakes() {
+    return state.autoAccel && method() !== 'buttons';
+  }
+
+  // Whether the steering thumb pulls the handbrake, by sliding down: the right one holds the accelerator.
+  function leftPulls() {
+    return !state.autoAccel && method() === 'thumbs';
+  }
+
+  // Pulls the handbrake under a right thumb that holds. One that fired is no brake until it lifts.
+  function holdPedal(touch, time) {
+    if (!rightBrakes() || touch.braking || touch.fired) {
+      return;
+    }
+    var held = time - touch.time;
+    var still = Math.abs(touch.y - touch.y0) <= StillMm * unit;
+    touch.braking = !state.item || held >= FireWindowMs || (still && held >= BrakeWaitMs);
+  }
+
   // The pads only count while the controller is up, held sideways and nothing covers it.
   function padLive() {
     return state.screen === 'play' && !state.portrait && !state.settingsOpen && !document.hidden;
@@ -625,11 +681,15 @@
     var p = newestPedal();
     result.steerTouch = s;
     result.pedalTouch = p;
-    result.brake = !!(p && p.braking);
+    if (p) {
+      holdPedal(p, now());
+    }
+    result.brake = !!((p && p.braking) || (s && s.braking));
     switch (method()) {
       case 'tilt':
         result.steer = tiltSteer();
-        result.brake = result.brake || !!s;   // the left half is the handbrake
+        // The right thumb holds the accelerator, so the left half is the handbrake.
+        result.brake = result.brake || (!!s && !state.autoAccel);
         break;
       case 'buttons':
         // Which button is under the thumb now, so that it can roll from one to the other.
@@ -637,11 +697,6 @@
           result.side = s.x < zoneBox.steer.left + zoneBox.steer.width / 2 ? -1 : 1;
         }
         result.steer = stepButtonSteer(result.side, now());
-        break;
-      case 'one':
-        if (p) {
-          result.steer = shapeSteer((p.x - p.centre) / steerLockPx());
-        }
         break;
       default:
         if (s) {
@@ -894,6 +949,11 @@
         state.tracks.winner = -1;
         setLayout(message.layout);
         kick();
+        break;
+      case 'player':
+        if (typeof message.player === 'number') {
+          state.player = message.player;
+        }
         break;
       case 'layout':
         if (setLayout(message.layout)) {
@@ -1333,6 +1393,8 @@
   /* ===== Buzz and sound ===== */
 
   var audio = null;
+  var gameBuzzEnds = 0;     // until when the game's own buzz runs
+  var cutTimer = 0;
 
   function cleanPattern(pattern) {
     var clean = [];
@@ -1350,10 +1412,27 @@
     if (!state.feedback) {
       return;
     }
+    // A new buzz ends the one that runs, and a tick from a thumb must not cut off the hit of a missile.
+    if (voice !== 'game' && now() < gameBuzzEnds) {
+      return;
+    }
+    if (voice === 'game') {
+      gameBuzzEnds = now() + [].concat(pattern).reduce(function (sum, ms) {
+        return sum + ms;
+      }, 0);
+    }
     if (canVibrate) {
       try {
         // Returns false, or throws in old browsers, before the player has touched the page.
-        navigator.vibrate(pattern);
+        clearTimeout(cutTimer);
+        if (voice === 'game' && pattern.length === 1 && pattern[0] > 0 && pattern[0] < SureBuzzMs) {
+          navigator.vibrate(SureBuzzMs);
+          cutTimer = setTimeout(function () {
+            navigator.vibrate(1);
+          }, pattern[0]);
+        } else {
+          navigator.vibrate(pattern);
+        }
       } catch (e) { /* no buzz then */ }
       return;
     }
@@ -1365,7 +1444,7 @@
     if (voice === 'game') {
       for (i = 0; i < pattern.length; i++) {
         if (i % 2 === 0 && pattern[i] > 0) {
-          note(GameNoteHz, at, Math.min(pattern[i], GameNoteMaxMs), GameNoteGain);
+          note(ThumpFromHz, at, Math.min(pattern[i], ThumpMaxMs), ThumpGain, ThumpToHz);
         }
         at += pattern[i];
       }
@@ -1378,14 +1457,18 @@
     }
   }
 
-  function note(hertz, afterMs, lengthMs, gain) {
+  // With a last pitch the note falls to it, and is rough enough for a small speaker to be heard.
+  function note(hertz, afterMs, lengthMs, gain, lastHertz) {
     try {
       var start = audio.currentTime + afterMs / 1000;
       var end = start + lengthMs / 1000;
       var oscillator = audio.createOscillator();
       var volume = audio.createGain();
-      oscillator.type = 'sine';
-      oscillator.frequency.value = hertz;
+      oscillator.type = lastHertz ? 'sawtooth' : 'sine';
+      oscillator.frequency.setValueAtTime(hertz, start);
+      if (lastHertz) {
+        oscillator.frequency.exponentialRampToValueAtTime(lastHertz, end);
+      }
       volume.gain.setValueAtTime(0.0001, start);
       volume.gain.linearRampToValueAtTime(gain, start + 0.004);
       volume.gain.exponentialRampToValueAtTime(0.0001, end);
@@ -1396,21 +1479,31 @@
     } catch (e) { /* no sound then */ }
   }
 
-  // Called from a tap (JOIN first of all): browsers only let sound and buzz start from one.
-  function unlockFeedback() {
-    if (canVibrate) {
-      return;   // the phone buzzes, so the page never needs to make a sound
+  // Called from a tap (JOIN first of all): browsers only let sound and buzz start from one. Calls ready
+  // once the page can be felt or heard, which for sound may be a moment later.
+  function unlockFeedback(ready) {
+    var done = ready || noop;
+    if (canVibrate || !state.feedback) {
+      done();
+      return;   // the page never needs to make a sound
     }
     try {
       var Context = window.AudioContext || window.webkitAudioContext;
       if (!audio && Context) {
+        // An iPhone's silent switch would mute the page's sounds, which are there instead of a buzz. The
+        // player has a switch of their own for them.
+        if (navigator.audioSession) {
+          navigator.audioSession.type = 'playback';
+        }
         audio = new Context();
       }
       if (audio && audio.state !== 'running' && audio.resume) {
         var resumed = audio.resume();
-        if (resumed && resumed.catch) {
-          resumed.catch(noop);
+        if (resumed && resumed.then) {
+          resumed.then(done, noop);
         }
+      } else {
+        done();
       }
     } catch (e) { /* silent phone */ }
   }
@@ -1569,24 +1662,29 @@
     switch (role) {
       case 'steer':
         touch.centre = x;
+        touch.anchor = y;
+        touch.braking = false;
         steerTouches.push(touch);
         buzz(TickBuzzMs, 'tick');
         break;
       case 'pedal':
-        touch.anchor = y;
-        touch.centre = x;   // for the one thumb that steers as well
         touch.braking = false;
+        touch.fired = false;
+        touch.rest = null;   // where the thumb lies after firing, until it may fire again
         touch.trail = [{ time: time, x: x, y: y }];
-        touch.flickAfter = 0;
         touch.firing = method() === 'buttons' && y < zoneBox.pedal.top + zoneBox.pedal.height * ButtonFireHeight;
         pedalTouches.push(touch);
         if (touch.firing) {
-          fire();
+          fire(x < zoneBox.pedal.left + zoneBox.pedal.width * ButtonBrakeWidth);
         } else {
           buzz(TickBuzzMs, 'tick');
         }
         if (method() === 'buttons') {
           rollPedal(touch, x);
+        } else if (rightBrakes() && state.item) {
+          // A thumb that lies still sends nothing, so these see the handbrake come on.
+          setTimeout(changed, BrakeWaitMs + 1);
+          setTimeout(changed, FireWindowMs + 1);
         }
         break;
       case 'respawn':
@@ -1634,6 +1732,9 @@
     switch (touch.role) {
       case 'steer':
         steerMove(touch, x);
+        if (leftPulls()) {
+          pullBrake(touch, y);
+        }
         break;
       case 'pedal':
         pedalMove(touch, x, y, now());
@@ -1671,7 +1772,7 @@
         break;
       case 'pedal':
         if (!cancelled) {
-          pedalMove(touch, x, y, now());   // a flick often ends by lifting
+          pedalMove(touch, x, y, now());   // a quick slide often ends by lifting
         }
         removeFrom(pedalTouches, touch);
         break;
@@ -1721,8 +1822,9 @@
     changed();
   }
 
-  function fire() {
-    pulse(Bit.West);
+  function fire(backwards) {
+    pulse(backwards ? Bit.LeftShoulder : Bit.West);
+    state.fireDir = backwards ? 'behind' : 'ahead';
     state.fx.fire++;
     buzz(FireBuzz, 'fire');
   }
@@ -1736,30 +1838,17 @@
     }
   }
 
-  function pedalMove(touch, x, y, time) {
-    if (method() === 'buttons') {
-      rollPedal(touch, x);   // there only the place of the thumb counts
-      return;
-    }
-    if (method() === 'one') {
-      steerMove(touch, x);
-    }
-    // Screen y grows downwards. For the flick, only what happens above the starting point counts.
-    if (watchFlick(touch, x, Math.min(y, touch.anchor), time)) {
-      fire();
-    }
+  // The handbrake on the steering thumb. Screen y grows downwards.
+  function pullBrake(touch, y) {
     var below = (y - touch.anchor) / unit;
     if (!touch.braking && below >= BrakeSlideMm) {
       touch.braking = true;
-      touch.trail.length = 0;
     }
     if (touch.braking) {
       if (below > BrakeSlideMm) {
         touch.anchor = y - BrakeSlideMm * unit;
       } else if (below <= BrakeSlideMm - BrakeReleaseMm) {
         touch.braking = false;
-        touch.trail.length = 0;
-        touch.flickAfter = time + FlickAfterBrakeMs;
       }
     }
     // Also as it lets go, for a quick thumb is far up by then, and the next pull counts from there.
@@ -1768,42 +1857,56 @@
     }
   }
 
+  function pedalMove(touch, x, y, time) {
+    if (method() === 'buttons') {
+      rollPedal(touch, x);   // there only the place of the thumb counts
+      return;
+    }
+    var way = watchSlide(touch, x, y, time);
+    if (way !== 0) {
+      touch.fired = true;
+      fire(way > 0);
+    }
+  }
+
   // Buttons: the thumb rolls between the handbrake and go. It lets go only a little past the line,
   // or a thumb resting on the line would pull the handbrake, and buzz, again and again.
   function rollPedal(touch, x) {
     var line = zoneBox.pedal.left + zoneBox.pedal.width * ButtonBrakeWidth;
-    touch.braking = !touch.firing && x < line + (touch.braking ? BrakeReleaseMm * unit : 0);
+    touch.braking = !touch.firing && (state.autoAccel || x < line + (touch.braking ? BrakeReleaseMm * unit : 0));
   }
 
-  // Follows the thumb's last moments; true when it has just flicked upwards.
-  function watchFlick(touch, x, y, time) {
-    var steers = method() === 'one';
+  // Follows the right thumb's last moments: -1 when it has just slid up, 1 when down, else 0.
+  function watchSlide(touch, x, y, time) {
     var trail = touch.trail;
-    if (touch.braking || time < touch.flickAfter) {
-      trail.length = 0;
-      return false;
+    if (touch.rest) {
+      if (time - touch.rest.time < FireRestMs) {
+        if (Math.abs(y - touch.rest.y) > StillMm * unit) {
+          touch.rest = { time: time, x: x, y: y };
+        }
+        return 0;
+      }
+      trail.push(touch.rest);
+      touch.rest = null;
     }
     // A thumb at rest sends nothing, so it was at its last place until about a frame ago.
     var newest = last(trail);
     if (newest && time - newest.time > 34) {
       newest.time = time - 17;
     }
-    while (trail.length && time - trail[0].time > FlickWindowMs) {
+    while (trail.length && time - trail[0].time > FireWindowMs) {
       trail.shift();
     }
     for (var i = 0; i < trail.length; i++) {
-      var travel = (trail[i].y - y) / unit;
-      var seconds = Math.max(time - trail[i].time, 8) / 1000;
-      // A thumb that also steers must go more up than sideways, or a hasty turn would fire.
-      var aside = steers ? Math.abs(x - trail[i].x) / unit : 0;
-      if (travel >= FlickMinTravelMm && travel / seconds >= FlickSpeedMmPerS && travel > aside) {
+      var travel = (y - trail[i].y) / unit;
+      if (Math.abs(travel) >= FireSlideMm && Math.abs(travel) > Math.abs(x - trail[i].x) / unit) {
         trail.length = 0;
-        touch.flickAfter = time + FlickRearmMs;
-        return true;
+        touch.rest = { time: time, x: x, y: y };
+        return travel < 0 ? -1 : 1;
       }
     }
     trail.push({ time: time, x: x, y: y });
-    return false;
+    return 0;
   }
 
   function menuMove(touch, x, y) {
@@ -1945,6 +2048,8 @@
     flag('item', state.item);
     flag('respawn', state.respawn);
     flag('auto', state.autoAccel);
+    flag('right-brakes', rightBrakes());
+    flag('left-pulls', leftPulls());
     flag('settings-open', state.settingsOpen);
     flag('can-fullscreen', canFullscreen() && !isFullscreen());
     flag('ios-browser', isIPhone && !navigator.standalone);
@@ -1956,9 +2061,7 @@
       place('steerKnob', el.steerKnob, s.x - s.centre, 0);
     }
     if (p && zoneBox.pedal) {
-      var fromX = method() === 'one' ? p.centre : p.x;
-      place('pedalMark', el.pedalMark, fromX - zoneBox.pedal.left, p.anchor - zoneBox.pedal.top);
-      place('pedalKnob', el.pedalKnob, p.x - fromX, p.y - p.anchor);
+      place('pedalMark', el.pedalMark, p.x - zoneBox.pedal.left, p.y - zoneBox.pedal.top);
     }
     if (method() === 'tilt') {
       put('tilt', Math.round(tiltSteer() * 100), function (percent) {
@@ -1982,7 +2085,9 @@
       setToggles('feedback', on);
     });
 
-    replay('fire', el.fireFlash);
+    replay('fire', el.fireFlash, function () {
+      el.fireFlash.setAttribute('data-way', state.fireDir);
+    });
     replay('respawn', el.respawn);
     replay('pause', el.pause);
     replay('back', shownList() ? el.pickBack : el.back);
@@ -2014,7 +2119,8 @@
     flag('tilt-before', state.tiltBefore && !state.secure);
     flag('link-plain', state.secure && state.link === 'connecting' && state.failures >= 2);
 
-    var how = Methods[name].how;
+    var version = state.autoAccel ? 'auto' : 'manual';
+    var how = Methods[name][version];
     if (state.askSecure) {
       how = 'Phones share their motion only with a secure page. Yours will warn that the connection is not private: ' +
         'that is this game, on your own network. Choose Advanced (or Show Details) and go on.';
@@ -2024,7 +2130,11 @@
       how = 'This phone gives no motion readings, so your thumbs steer.';
     }
     words('how', el.how, how);
-    words('howJoin', el.howJoin, 'Hold the phone sideways. ' + Methods[state.method].how);
+    words('howJoin', el.howJoin, 'Hold the phone sideways. ' + Methods[state.method][version]);
+    words('howBuzz', el.howBuzz, !state.feedback ? '' : canVibrate ?
+      'No buzz when you switch this on? Look at the phone\'s silent mode and battery saver. ' +
+        'If only the short ones are missing, turn on touch vibration in its settings.' :
+      'This browser cannot vibrate the phone, so it plays sounds. Turn the volume up.');
     words('controls', el.controlsName, Methods[state.method].name);
   }
 
@@ -2154,7 +2264,7 @@
     var checks = {
       id: /^[0-9a-f]{32}$/,
       name: /^.{1,64}$/,
-      method: /^(thumbs|tilt|buttons|one)$/,
+      method: /^(thumbs|tilt|buttons)$/,
       sensitivity: /^(low|normal|high)$/,
       autoAccel: /^[01]$/,
       feedback: /^[01]$/
@@ -2180,7 +2290,7 @@
       save('tiltBefore', '0');   // sent back here: the secure page did not work
     }
     state.sensitivity = choice(Sensitivities, load('sensitivity', 'normal'), 'normal');
-    state.autoAccel = load('autoAccel', '0') === '1';
+    state.autoAccel = load('autoAccel', '1') === '1';
     state.feedback = load('feedback', '1') !== '0';
     try {
       history.replaceState(null, '', location.pathname + location.search);
@@ -2190,7 +2300,9 @@
   function toggleSetting(setting) {
     state[setting] = !state[setting];
     save(setting, state[setting] ? '1' : '0');
-    unlockFeedback();
+    unlockFeedback(setting === 'feedback' && state.feedback ? function () {
+      buzz(TryBuzz, 'game');
+    } : null);
     changed();
   }
 
@@ -2309,8 +2421,8 @@
 
   function start() {
     var names = ['awake', 'name', 'pad', 'steer', 'pedal', 'respawn', 'menuPad', 'back', 'pause', 'gear', 'tag',
-      'steerMark', 'steerKnob', 'pedalMark', 'pedalKnob', 'fireFlash', 'swipeAck', 'tapAck', 'linkText',
-      'how', 'howJoin', 'controlsName', 'tiltKnob', 'tiltDot', 'pickView', 'pickPicture', 'pickName', 'pickVotes', 'carSpeed',
+      'steerMark', 'steerKnob', 'pedalMark', 'fireFlash', 'swipeAck', 'tapAck', 'linkText',
+      'how', 'howJoin', 'howBuzz', 'controlsName', 'tiltKnob', 'tiltDot', 'pickView', 'pickPicture', 'pickName', 'pickVotes', 'carSpeed',
       'carAcceleration', 'carHandling', 'trackLaps', 'pickBack', 'choose', 'carGrid', 'trackGrid'];
     for (var i = 0; i < names.length; i++) {
       el[names[i]] = byId(names[i]);
@@ -2343,7 +2455,6 @@
     } catch (e) { /* keeps the fallback */ }
     document.documentElement.style.setProperty('--fire-height', ButtonFireHeight * 100 + '%');
     document.documentElement.style.setProperty('--brake-width', ButtonBrakeWidth * 100 + '%');
-    document.documentElement.style.setProperty('--brake', (BrakeSlideMm * unit).toFixed(1) + 'px');
 
     bind(el.steer, 'steer');
     bind(el.pedal, 'pedal');
@@ -2486,8 +2597,10 @@
         sensitivities: Sensitivities,
         brakeSlideMm: BrakeSlideMm,
         brakeReleaseMm: BrakeReleaseMm,
-        flickSpeedMmPerS: FlickSpeedMmPerS,
-        flickMinTravelMm: FlickMinTravelMm,
+        fireSlideMm: FireSlideMm,
+        fireWindowMs: FireWindowMs,
+        fireRestMs: FireRestMs,
+        brakeWaitMs: BrakeWaitMs,
         swipeMm: SwipeMm,
         pulseFrames: PulseFrames,
         retryMinMs: RetryMinMs,

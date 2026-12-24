@@ -1,5 +1,5 @@
 {
-    "version": "ceb9b46066374154bc5a721b4b864479",
+    "version": "f7c49204655146419006e78637b1b113",
     "files": [
         {
             "path": "index.html",
@@ -10,20 +10,20 @@
             "size": 782
         },
         {
-            "path": "Build/5ed5c234543b6a60866aa0cf24852109.loader.js",
+            "path": "Build/5799a4b72091c41c0c14237a20d316f8.data.unityweb",
+            "size": 17339118
+        },
+        {
+            "path": "Build/7119fb57a7da02e9500036540b96544a.wasm.unityweb",
+            "size": 9137827
+        },
+        {
+            "path": "Build/dda2441438ca911e3dfa4726319cc915.loader.js",
             "size": 119213
         },
         {
-            "path": "Build/e24ff5a27ac6017d4f2877f33c945f60.data.unityweb",
-            "size": 16787153
-        },
-        {
-            "path": "Build/f1de6c18cfe7c50e13b2d737ad2c264f.wasm.unityweb",
-            "size": 9080226
-        },
-        {
-            "path": "Build/fad81e1862f520ee0c13d1fbb777a957.framework.js.unityweb",
-            "size": 70555
+            "path": "Build/fbcf522c54167decc00acc81893d5e40.framework.js.unityweb",
+            "size": 70593
         },
         {
             "path": "TemplateData/loading.svg",
@@ -35,19 +35,19 @@
         },
         {
             "path": "StreamingAssets/Controller/controller.css",
-            "size": 28383
+            "size": 28725
         },
         {
             "path": "StreamingAssets/Controller/controller.js",
-            "size": 84614
+            "size": 90063
         },
         {
             "path": "StreamingAssets/Controller/index.html",
-            "size": 16837
+            "size": 16920
         },
         {
             "path": "StreamingAssets/Controller/selftest.html",
-            "size": 90638
+            "size": 95695
         },
         {
             "path": "TemplateData/icons/icon-192.png",

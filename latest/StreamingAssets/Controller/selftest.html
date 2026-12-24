@@ -29,7 +29,7 @@
   The result is in the "out" block at the end of the page and in the title ("PASS" or "FAIL").
 
   selftest.html?view=drive (or menu, item, brake, respawn, settings, secure, tilt, tiltmenu, buttons,
-  one, lost, full, connect, portrait, cars, carsready, tracks, tracksready, winner) only puts the page in that state, for a
+  itembuttons, manual, manualbrake, tiltmanual, lost, full, connect, portrait, cars, carsready, tracks, tracksready, winner) only puts the page in that state, for a
   screenshot. Add &size=667x320 for another size of phone, and &cars=2 for another number of cars than 40, or of tracks than 12.
 -->
 <iframe id="app" src="index.html"></iframe>
@@ -489,25 +489,24 @@
       pick('method', 'tilt');
       return;
     }
-    if (view === 'tilt' || view === 'tiltmenu') {
+    if (view.indexOf('manual') >= 0) { api.state.autoAccel = false; }
+    if (view === 'tilt' || view === 'tiltmenu' || view === 'tiltmanual') {
       api.state.secure = true;
+      api.state.autoAccel = view !== 'tiltmanual';
       allowMotion();
       pick('method', 'tilt');
       await holdWheel(15);
+      game.say({ t: 'state', item: view === 'tiltmanual', respawn: false });
       finger(middle('pedal').x, middle('pedal').y);
       if (view === 'tiltmenu') { finger(middle('gear').x, middle('gear').y).up(); }
       return;
     }
-    if (view === 'buttons') {
+    if (view === 'buttons' || view === 'itembuttons') {
+      api.state.autoAccel = view === 'buttons';
       pick('method', 'buttons');
-      game.say({ t: 'state', item: true, respawn: false });
+      game.say({ t: 'state', item: view === 'itembuttons', respawn: false });
       finger(steer.x + 80, steer.y);
       finger(pedal.x + 80, pedal.y + 60);
-      return;
-    }
-    if (view === 'one') {
-      pick('method', 'one');
-      finger(422, 200).move(422 + 7 * mm, 190);
       return;
     }
     if (view === 'menu') {
@@ -529,9 +528,11 @@
     }
     var left = finger(steer.x, steer.y + 40);
     left.move(steer.x - 6 * mm, steer.y + 44);
-    var right = finger(pedal.x + 40, pedal.y + 20);
-    if (view === 'brake') {
-      right.move(pedal.x + 40, pedal.y + 20 + 9 * mm);
+    if (view === 'manualbrake') {
+      left.move(steer.x - 6 * mm, steer.y + 44 + 9 * mm);
+    }
+    if (view === 'brake' || view === 'manual' || view === 'manualbrake') {
+      finger(pedal.x + 40, pedal.y + 20);
     }
   }
 
@@ -555,10 +556,11 @@
     var bits = [B.South, B.East, B.West, B.North, B.Start, B.Select, B.DpadUp, B.DpadDown, B.DpadLeft, B.DpadRight, B.LeftShoulder, B.RightShoulder];
     check('button bits are 0 South, 1 East, 2 West, 3 North, 4 Start, 5 Select, 6..9 D-pad up down left right, 10 and 11 shoulders',
       bits.join(',') === '0,1,2,3,4,5,6,7,8,9,10,11', bits.join(','));
-    check('steering curve: none in the dead zone, full at lock, gentler than a ramp between',
+    check('steering curve: none in the dead zone, full at lock, a little steering does more than its share',
       api.shapeSteer(0.03) === 0 && api.shapeSteer(1) === 1 && api.shapeSteer(-1) === -1 &&
-      api.shapeSteer(0.5) > 0.2 && api.shapeSteer(0.5) < 0.5 && api.shapeSteer(-0.5) === -api.shapeSteer(0.5),
-      'half lock gives ' + api.shapeSteer(0.5).toFixed(3));
+      api.shapeSteer(0.25) > 0.25 && api.shapeSteer(0.25) < 0.35 && api.shapeSteer(0.5) > 0.5 && api.shapeSteer(0.5) < 0.6 &&
+      api.shapeSteer(-0.5) === -api.shapeSteer(0.5),
+      'a quarter gives ' + api.shapeSteer(0.25).toFixed(3) + ', half ' + api.shapeSteer(0.5).toFixed(3));
     check('names: trimmed, 16 characters at most, "Player" when empty',
       api.cleanName('  Ann   Lee ') === 'Ann Lee' && api.cleanName('12345678901234567890') === '1234567890123456' && api.cleanName('   ') === 'Player');
   }
@@ -589,6 +591,11 @@
       doc.body.getAttribute('data-screen') === 'play' && doc.body.getAttribute('data-layout') === 'menu' &&
       doc.body.getAttribute('data-link') === 'open' && /P3\s+Tester/.test(doc.getElementById('tag').textContent),
       doc.getElementById('tag').textContent);
+    game.say({ t: 'player', player: 2 });
+    check('the player moved up: the tag has the new number', /^P2\s+Tester$/.test(doc.getElementById('tag').textContent), doc.getElementById('tag').textContent);
+    game.say({ t: 'player', player: 0 });
+    check('not in the game: only the name', doc.getElementById('tag').textContent === 'Tester', doc.getElementById('tag').textContent);
+    game.say({ t: 'player', player: 3 });
     check('the id is kept for next time', w.localStorage.getItem('racetastic.id') === JSON.parse(hello).id);
   }
 
@@ -1113,6 +1120,110 @@
     check('back to the menu', isVisible('menuPad') && !isVisible('trackGrid') && f.buttons === 0);
   }
 
+  function setAuto(on) {
+    if (api.state.autoAccel !== on) {
+      doc.querySelector('#settings [data-setting="autoAccel"]').click();
+    }
+  }
+
+  // Slides a thumb that is down by so many millimetres (up is negative), in the given time.
+  async function slideBy(thumb, x, y, mms, ms) {
+    var steps = Math.max(2, Math.round(ms / 10));
+    for (var i = 1; i <= steps; i++) {
+      await sleep(ms / steps);
+      thumb.move(x, y + mms * tune.pxPerMm * i / steps);
+    }
+  }
+
+  // The shots in the frames since: ahead (West) and backwards (left shoulder).
+  function shotsSince(from) {
+    var frames = game.frames.slice(from);
+    return { ahead: runOf(frames, api.Bit.West), behind: runOf(frames, api.Bit.LeftShoulder) };
+  }
+
+  // Two thumbs with auto-accelerate, as every phone starts: the right thumb brakes and fires.
+  async function testAutoThumbs() {
+    print('\n# two thumbs, accelerating by itself');
+    var pedal = middle('pedal'), x = pedal.x, y = pedal.y, f, from, shots, thumb;
+    function braked(since) {
+      return game.frames.slice(since).filter(function (frame) { return frame.lt > 0; }).length;
+    }
+    f = await settle();
+    check('a new phone has two thumbs and accelerates by itself', api.state.method === 'thumbs' && api.state.autoAccel &&
+      f.rt === 255 && f.lt === 0 && hasClass('right-brakes'), show(f));
+    from = game.frames.length;
+    thumb = finger(x, y);
+    check('empty-handed, pressing is the handbrake, at once', lastFrame().lt === 255 && lastFrame().rt === 0 && hasClass('brake'), show(lastFrame()));
+    f = await settle(300);
+    check('and it holds, which is also what backs up', f.lt === 255 && f.rt === 0);
+    thumb.up();
+    f = await settle();
+    check('lifting accelerates again', f.lt === 0 && f.rt === 255, show(f));
+
+    game.say({ t: 'state', item: true, respawn: false });
+    from = game.frames.length;
+    thumb = finger(x, y);
+    var early = lastFrame().lt;
+    await sleep(tune.brakeWaitMs + 60);
+    check('with a pickup, a thumb that lies still brakes a moment later', early === 0 && lastFrame().lt === 255 && hasClass('brake'), show(lastFrame()));
+    await slideBy(thumb, x, y, -10, 60);
+    await sleep(250);
+    shots = shotsSince(from);
+    check('sliding up from the handbrake fires ahead, and it stays on', shots.ahead.runs === 1 && shots.behind.runs === 0 && lastFrame().lt === 255);
+    thumb.up();
+    await settle();
+
+    var ways = [[-1, 'up fires ahead', 'ahead'], [1, 'down fires backwards', 'behind']];
+    for (var i = 0; i < ways.length; i++) {
+      from = game.frames.length;
+      thumb = finger(x, y);
+      await slideBy(thumb, x, y, ways[i][0] * 10, 60);
+      var flashed = acknowledged('fireFlash') && doc.getElementById('fireFlash').getAttribute('data-way') === ways[i][2];
+      await sleep(400);
+      shots = shotsSince(from);
+      var right = shots[ways[i][2]], wrong = shots[ways[i][2] === 'ahead' ? 'behind' : 'ahead'];
+      check('sliding ' + ways[i][1] + ', once, for 3 frames or more, without braking', right.runs === 1 && right.frames >= 3 &&
+        wrong.runs === 0 && flashed && braked(from) === 0, right.frames + ' frames, ' + braked(from) + ' braked');
+      // Back to where it was, right away: no shot the other way.
+      thumb.up();
+      from = game.frames.length;
+      thumb = finger(x, y);
+      await slideBy(thumb, x, y, ways[i][0] * 10, 60);
+      await slideBy(thumb, x, y, 0, 20);
+      await sleep(250);
+      shots = shotsSince(from);
+      check('and going straight back does not fire again', shots.ahead.runs + shots.behind.runs === 1);
+      await slideBy(thumb, x, y, ways[i][0] * 10, 60);
+      await sleep(200);
+      check('after a rest the same thumb can fire again', shotsSince(from)[ways[i][2]].runs === 2);
+      thumb.up();
+      await settle();
+    }
+
+    from = game.frames.length;
+    thumb = finger(x, y);
+    await slideBy(thumb, x, y, 9, 180);
+    await sleep(100);
+    thumb.up();
+    check('an unhurried slide fires too, also without braking', shotsSince(from).behind.runs === 1 && braked(from) === 0, braked(from) + ' braked');
+    await sleep(200);
+    from = game.frames.length;
+    thumb = finger(x, y);
+    for (i = 1; i <= 4; i++) { await sleep(10); thumb.move(x + i * 5 * tune.pxPerMm, y + i * 2 * tune.pxPerMm); }
+    await sleep(300);
+    shots = shotsSince(from);
+    check('a move that goes more sideways fires nothing, and brakes in the end', shots.ahead.runs + shots.behind.runs === 0 && lastFrame().lt === 255);
+    thumb.up();
+    var steer = middle('steer');
+    thumb = finger(steer.x, steer.y);
+    thumb.move(steer.x, steer.y + 2 * tune.brakeSlideMm * tune.pxPerMm);
+    f = await settle();
+    check('the steering thumb pulls nothing here', f.lt === 0 && f.rt === 255, show(f));
+    thumb.up();
+    game.say({ t: 'state', item: false, respawn: false });
+    await settle();
+  }
+
   async function testDrive() {
     print('\n# drive layout');
     var B = api.Bit, mm = tune.pxPerMm, lock = tune.steerLockMm * mm;
@@ -1128,7 +1239,7 @@
     stale.up();
     var frames = await record(1000);
     check('about 60 frames a second, with nothing touched', frames.length >= 57 && frames.length <= 63, frames.length + ' frames in 1 s');
-    check('a thumb left over from the menu does nothing', frames.every(function (f) { return f.buttons === 0; }));
+    check('a thumb left over from the menu does nothing', frames.every(function (f) { return f.lt === 0; }) && frames.every(function (f) { return f.buttons === 0; }));
     var steps = true, clocks = true, shape = true;
     for (var i = 1; i < frames.length; i++) {
       if (frames[i].seq !== ((frames[i - 1].seq + 1) & 0xFFFF)) { steps = false; }
@@ -1138,6 +1249,10 @@
     check('every frame is 14 bytes of type 1, the sequence goes up by one, the clock moves on', steps && clocks && shape);
     check('the clock in the frame is the page\'s performance.now()', Math.abs(lastFrame().clock - w.performance.now()) < 50,
       lastFrame().clock + ' against ' + Math.round(w.performance.now()));
+
+    await testAutoThumbs();
+    setAuto(false);
+    print('\n# two thumbs, holding to accelerate');
 
     // Steering.
     var steer = middle('steer');
@@ -1150,7 +1265,7 @@
     left.move(steer.x - 0.5 * lock, steer.y);
     f = await settle();
     var half = f.x;
-    check('steering: half way left is negative and less than half', half < -20 && half > -64, show(f));
+    check('steering: half way left is negative and a little more than half', half < -64 && half > -76, show(f));
     left.move(steer.x - lock, steer.y);
     f = await settle();
     check('steering: full lock left at ' + tune.steerLockMm + ' mm is -127', f.x === -127, show(f));
@@ -1189,91 +1304,61 @@
     check('accelerate: sent at once on touching down', game.frames.length === before + 1 && lastFrame().rt === 255);
     f = await settle();
     check('accelerate: holding gives right trigger 255, left 0', f.rt === 255 && f.lt === 0 && hasClass('accel') && !hasClass('brake'), show(f));
-    right.move(pedal.x, pedal.y + slide * 0.8);
-    f = await settle();
-    check('handbrake: not yet at 80% of the slide', f.rt === 255 && f.lt === 0, show(f));
-    right.move(pedal.x, pedal.y + slide + 1);
-    f = await settle();
-    check('handbrake: sliding ' + tune.brakeSlideMm + ' mm down gives left trigger 255, right 0', f.lt === 255 && f.rt === 0 && hasClass('brake') && !hasClass('accel'), show(f));
-    right.move(pedal.x, pedal.y + slide - 1.5 * mm);
-    f = await settle();
-    check('handbrake: holds until the thumb is ' + tune.brakeReleaseMm + ' mm back up', f.lt === 255, show(f));
-    right.move(pedal.x, pedal.y + slide - (tune.brakeReleaseMm + 0.5) * mm);
-    f = await settle();
-    check('handbrake: lets go after sliding back up, accelerating again', f.lt === 0 && f.rt === 255, show(f));
-    right.move(pedal.x, pedal.y + 4 * slide);
-    f = await settle();
-    var deep = f.lt === 255;
-    right.move(pedal.x, pedal.y + 4 * slide - (tune.brakeReleaseMm + 0.5) * mm);
-    f = await settle();
-    check('handbrake: after a long slide down, ' + tune.brakeReleaseMm + ' mm back up is enough', deep && f.lt === 0 && f.rt === 255, show(f));
-    await sleep(300);
-    var noFire = game.frames.slice(before).every(function (x) { return (x.buttons & (1 << B.West)) === 0; });
-    check('handbrake: coming back up from it does not fire', noFire);
     right.up();
     f = await settle();
-    check('pedals: lifting lets go of both', f.lt === 0 && f.rt === 0 && !hasClass('accel'), show(f));
+    check('accelerate: lifting lets go', f.lt === 0 && f.rt === 0 && !hasClass('accel'), show(f));
 
-    // Both thumbs at once.
-    var a = finger(steer.x, steer.y);
-    var b = finger(pedal.x, pedal.y);
-    a.move(steer.x - lock, steer.y);
-    b.move(pedal.x, pedal.y + slide + 2);
+    // The handbrake, on the steering thumb.
+    right = finger(pedal.x, pedal.y);
+    left = finger(steer.x, steer.y);
+    left.move(steer.x - lock, steer.y);
+    left.move(steer.x - lock, steer.y + slide * 0.8);
     f = await settle();
-    check('two thumbs: full left and the handbrake together', f.x === -127 && f.lt === 255 && f.rt === 0, show(f));
-    a.move(steer.x + lock, steer.y);
+    check('handbrake: not yet at 80% of the slide', f.rt === 255 && f.lt === 0, show(f));
+    left.move(steer.x - lock, steer.y + slide + 1);
     f = await settle();
-    check('two thumbs: the other way round to full right, with the handbrake still on', f.x === 127 && f.lt === 255 && f.rt === 0, show(f));
-    b.move(pedal.x, pedal.y + slide + 2 - (tune.brakeReleaseMm + 0.5) * mm);
+    check('handbrake: sliding the steering thumb ' + tune.brakeSlideMm + ' mm down pulls it, still steering', f.lt === 255 && f.rt === 0 && f.x === -127 &&
+      hasClass('brake') && !hasClass('accel'), show(f));
+    left.move(steer.x + lock, steer.y + slide - 1.5 * mm);
     f = await settle();
-    check('two thumbs: back up to accelerating, still steering fully', f.x === 127 && f.lt === 0 && f.rt === 255, show(f));
-    b.move(pedal.x, pedal.y + slide + 4);
-    a.up();
+    check('handbrake: steers fully the other way, and holds until the thumb is ' + tune.brakeReleaseMm + ' mm back up', f.lt === 255 && f.x === 127, show(f));
+    left.move(steer.x + lock, steer.y + slide - (tune.brakeReleaseMm + 0.5) * mm);
     f = await settle();
-    check('two thumbs: lifting one leaves the other', f.x === 0 && f.lt === 255, show(f));
-    b.up();
-    await settle();
+    check('handbrake: lets go after sliding back up, accelerating again', f.lt === 0 && f.rt === 255 && f.x === 127, show(f));
+    left.move(steer.x + lock, steer.y + 3 * slide);
+    f = await settle();
+    var deep = f.lt === 255;
+    left.move(steer.x + lock, steer.y + 3 * slide - (tune.brakeReleaseMm + 0.5) * mm);
+    f = await settle();
+    check('handbrake: after a long slide down, ' + tune.brakeReleaseMm + ' mm back up is enough', deep && f.lt === 0 && f.rt === 255, show(f));
+    left.move(steer.x + lock, steer.y + 4 * slide);
+    left.up();
+    f = await settle();
+    check('handbrake: lifting that thumb lets it go', f.lt === 0 && f.rt === 255 && f.x === 0, show(f));
+    right.up();
 
-    // Fire.
-    before = game.frames.length;
-    var flick = finger(pedal.x, pedal.y + 40);
-    await sleep(120);
-    for (i = 1; i <= 4; i++) {
-      await sleep(10);
-      flick.move(pedal.x, pedal.y + 40 - i * 4 * mm);   // 16 mm in 40 ms
+    // Fire, with the thumb that holds the accelerator.
+    var ways = [[-1, 'up', 'ahead', 'West (bit 2)'], [1, 'down', 'behind', 'the left shoulder (bit 10)']];
+    for (i = 0; i < ways.length; i++) {
+      before = game.frames.length;
+      var held = finger(pedal.x, pedal.y);
+      await sleep(300);
+      await slideBy(held, pedal.x, pedal.y, ways[i][0] * 12, 40);
+      f = await settle(200);
+      var shots = shotsSince(before);
+      check('fire: sliding ' + ways[i][1] + ' gives ' + ways[i][3] + ' once, and keeps accelerating', shots[ways[i][2]].runs === 1 &&
+        shots.ahead.runs + shots.behind.runs === 1 && shots[ways[i][2]].frames >= 3 && f.rt === 255 && f.lt === 0, show(f));
+      held.up();
+      await settle();
     }
-    flick.up();
-    var flashed = acknowledged('fireFlash');
-    await sleep(300);
-    var fire = runOf(game.frames.slice(before), B.West);
-    check('fire: a quick flick up gives West (bit 2) once, for 3 frames or more', fire.runs === 1 && fire.frames >= 3 && fire.ms >= 45, fire.frames + ' frames, ' + fire.ms + ' ms, ' + fire.runs + ' pulse');
-    check('fire: flashes', flashed);
-
     before = game.frames.length;
-    var slow = finger(pedal.x, pedal.y + 60);
-    for (i = 1; i <= 30; i++) {
-      await sleep(25);
-      slow.move(pedal.x, pedal.y + 60 - i * 0.6 * mm);   // 18 mm in 750 ms: 24 mm a second
-    }
+    var slow = finger(pedal.x, pedal.y);
+    await slideBy(slow, pedal.x, pedal.y, 14, 700);   // 20 mm a second
     f = lastFrame();
     slow.up();
     await sleep(200);
-    var slowFire = runOf(game.frames.slice(before), B.West);
-    check('fire: a slow slide up does not fire, and keeps accelerating', slowFire.runs === 0 && f.rt === 255, slowFire.runs + ' pulses');
-
-    before = game.frames.length;
-    var held = finger(pedal.x, pedal.y + 60);
-    await sleep(300);
-    held.move(pedal.x, pedal.y + 60 - 3 * mm);
-    await sleep(8);
-    held.move(pedal.x, pedal.y + 60 - 9 * mm);
-    await sleep(8);
-    held.move(pedal.x, pedal.y + 60 - 15 * mm);
-    f = await settle(200);
-    var heldFire = runOf(game.frames.slice(before), B.West);
-    check('fire: a flick with the thumb staying down fires once and keeps accelerating', heldFire.runs === 1 && f.rt === 255, heldFire.runs + ' pulse, ' + show(f));
-    held.up();
-    await settle();
+    var none = shotsSince(before);
+    check('fire: a thumb that slowly drifts does not fire', none.ahead.runs + none.behind.runs === 0 && f.rt === 255);
   }
 
   async function testRaceState() {
@@ -1316,6 +1401,18 @@
     try {
       Object.defineProperty(w.navigator, 'vibrate', { configurable: true, value: function (p) { vibrated.push(p); return true; } });
       game.say({ t: 'vibrate', pattern: [100, 50, 200] });
+      var press = finger(middle('steer').x, middle('steer').y);
+      press.up();
+      check('no tick from a thumb cuts off the game\'s own buzz', vibrated.length <= 1, vibrated.length + ' buzzes');
+      await sleep(400);
+      vibrated.length = 0;
+      game.say({ t: 'vibrate', pattern: [300] });
+      await sleep(200);
+      var started = JSON.stringify(vibrated);
+      await sleep(200);
+      check('a single pulse starts out longer than a second, and is cut off in time', typeof real !== 'function' ||
+        started === '[1010]' && JSON.stringify(vibrated) === '[1010,1]', JSON.stringify(vibrated));
+      vibrated = [[100, 50, 200]];
       game.say({ t: 'state', item: true, respawn: false });
       game.say({ t: 'state', item: true, respawn: false });
       game.say({ t: 'state', item: false, respawn: false });
@@ -1323,17 +1420,17 @@
         typeof real !== 'function' || JSON.stringify(vibrated[0]) === '[100,50,200]', JSON.stringify(vibrated[0]));
       check('getting a pickup buzzes once, not on every state message', typeof real !== 'function' || vibrated.length === 2, vibrated.length + ' buzzes');
       vibrated.length = 0;
-      var spot = middle('pedal'), down = tune.brakeSlideMm * tune.pxPerMm;
+      var spot = middle('steer'), down = tune.brakeSlideMm * tune.pxPerMm;
       var thumb = finger(spot.x, spot.y);
       var landed = vibrated.length;
       thumb.move(spot.x, spot.y + down + 2);
-      var pulled = JSON.stringify(vibrated.slice(landed));
+      var pulled = vibrated.length - landed;
       thumb.move(spot.x + 5, spot.y + down + 20);
       thumb.move(spot.x, spot.y);
       var after = vibrated.length;
       thumb.move(spot.x, spot.y + down + 2);
       check('the handbrake has a buzz of its own, once each time it comes on', typeof real !== 'function' ||
-        landed === 1 && pulled === '[[18,35,18]]' && after === 2 && vibrated.length === 3, pulled + ', ' + vibrated.length + ' buzzes in all');
+        landed === 1 && pulled === 1 && after === 2 && vibrated.length === 3 && vibrated[1].length === 3, vibrated.length + ' buzzes in all');
       thumb.up();
       api.state.feedback = false;
       vibrated.length = 0;
@@ -1357,7 +1454,7 @@
 
   async function testSettings() {
     print('\n# settings');
-    var pedal = middle('pedal'), gear = middle('gear'), mm = tune.pxPerMm;
+    var pedal = middle('pedal'), gear = middle('gear');
     var held = finger(pedal.x, pedal.y);
     await settle();
     finger(gear.x, gear.y).up();
@@ -1375,9 +1472,8 @@
     f = await settle();
     check('auto-accelerate: right trigger 255 with no thumb down', !hasClass('settings-open') && f.rt === 255 && f.lt === 0 && hasClass('accel'), show(f));
     var brake = finger(pedal.x, pedal.y);
-    brake.move(pedal.x, pedal.y + tune.brakeSlideMm * mm + 2);
     f = await settle();
-    check('auto-accelerate: sliding down still pulls the handbrake', f.lt === 255 && f.rt === 0, show(f));
+    check('auto-accelerate: the right thumb is the handbrake', f.lt === 255 && f.rt === 0, show(f));
     brake.up();
     game.say({ t: 'layout', layout: 'menu' });
     f = await settle(150);
@@ -1474,59 +1570,25 @@
     thumb.up();
     foot.up();
     before = game.frames.length;
-    foot = finger(p.left + p.width * 0.5, p.top + p.height * 0.15);
+    foot = finger(p.left + p.width * 0.7, p.top + p.height * 0.15);
     f = await settle(200);
     foot.up();
-    var shot = runOf(game.frames.slice(before), B.West);
-    check('buttons: the top fires once, and keeps driving', shot.runs === 1 && shot.frames >= 3 && f.rt === 255, shot.runs + ' pulse, ' + show(f));
+    var shots = shotsSince(before);
+    check('buttons: the top right fires ahead once, and keeps driving', shots.ahead.runs === 1 && shots.ahead.frames >= 3 && shots.behind.runs === 0 && f.rt === 255, show(f));
+    before = game.frames.length;
+    foot = finger(p.left + p.width * 0.2, p.top + p.height * 0.15);
+    f = await settle(200);
+    foot.up();
+    shots = shotsSince(before);
+    check('buttons: the top left, over the handbrake, fires backwards', shots.behind.runs === 1 && shots.behind.frames >= 3 && shots.ahead.runs === 0 && f.rt === 255 && f.lt === 0, show(f));
+    setAuto(true);
+    foot = finger(p.left + p.width * 0.75, p.top + p.height * 0.7);
+    f = await settle();
+    check('buttons: accelerating by itself, the handbrake takes the place of go', f.lt === 255 && f.rt === 0 &&
+      doc.querySelector('.goPart').getBoundingClientRect().width === 0 && doc.querySelector('.brakePart').getBoundingClientRect().width === p.width, show(f));
+    foot.up();
+    setAuto(false);
 
-    // One thumb.
-    await choose('one');
-    p = box('pedal');
-    check('one thumb: the pad takes the whole screen', box('steer').width === 0 && p.width > 780, Math.round(p.width) + ' px wide');
-    before = game.frames.length;
-    var cx = p.left + p.width * 0.3, cy = p.top + p.height * 0.55;
-    thumb = finger(cx, cy);
-    f = await settle();
-    var going = f.rt === 255 && f.x === 0;
-    thumb.move(cx - lock, cy);
-    f = await settle();
-    check('one thumb: holding drives, sliding sideways steers', going && f.x === -127 && f.rt === 255, show(f));
-    thumb.move(cx - lock, cy + tune.brakeSlideMm * mm + 2);
-    f = await settle();
-    check('one thumb: sliding down pulls the handbrake, still steering', f.lt === 255 && f.rt === 0 && f.x === -127, show(f));
-    thumb.move(cx - lock, cy + 3 * tune.brakeSlideMm * mm);
-    f = await settle();
-    turning = f.x === -127 && f.lt === 255;
-    thumb.move(cx, cy + 3 * tune.brakeSlideMm * mm);
-    f = await settle();
-    check('one thumb: a long slide down moves neither the steering nor its centre', turning && f.x === 0 && f.lt === 255, show(f));
-    thumb.move(cx + lock, cy + 3 * tune.brakeSlideMm * mm);
-    f = await settle();
-    turning = f.x === 127 && f.lt === 255 && f.rt === 0;
-    thumb.move(cx + lock, cy + (3 * tune.brakeSlideMm - tune.brakeReleaseMm - 0.5) * mm);
-    f = await settle();
-    check('one thumb: full right with the handbrake on, and back up to accelerating still steering', turning &&
-      f.x === 127 && f.lt === 0 && f.rt === 255, show(f));
-    thumb.up();
-    f = await settle();
-    check('one thumb: lifting lets go of everything', f.x === 0 && f.lt === 0 && f.rt === 0, show(f));
-    var quiet = runOf(game.frames.slice(before), B.West).runs;
-    before = game.frames.length;
-    thumb = finger(cx, cy);
-    await sleep(300);
-    for (i = 1; i <= 4; i++) { await sleep(10); thumb.move(cx + i * 5 * mm, cy - i * 2 * mm); }
-    await sleep(250);
-    thumb.up();
-    var swerve = runOf(game.frames.slice(before), B.West).runs;
-    before = game.frames.length;
-    thumb = finger(cx, cy);
-    await sleep(300);
-    for (i = 1; i <= 4; i++) { await sleep(10); thumb.move(cx, cy - i * 4 * mm); }
-    thumb.up();
-    await sleep(250);
-    shot = runOf(game.frames.slice(before), B.West);
-    check('one thumb: a flick up fires; a hasty swerve does not', quiet === 0 && swerve === 0 && shot.runs === 1, swerve + ' and ' + shot.runs + ' pulses');
 
     // Tilt: the angle.
     var a = 20 * Math.PI / 180, sin = 9.8 * Math.sin(a), cos = 9.8 * Math.cos(a);
@@ -1582,9 +1644,30 @@
     thumb.up();
     f = await settle();
     check('tilt: letting go of the handbrake accelerates again, still steering', f.x === -127 && f.lt === 0 && f.rt === 255, show(f));
-    foot.move(p.x, p.y + tune.brakeSlideMm * mm + 2);
+    before = game.frames.length;
+    await slideBy(foot, p.x, p.y, 12, 40);
+    f = await settle(300);
+    var tiltShots = shotsSince(before);
+    check('tilt: sliding the right thumb down fires backwards, still driving', tiltShots.behind.runs === 1 && tiltShots.ahead.runs === 0 && f.rt === 255 && f.lt === 0, show(f));
+    foot.up();
+    setAuto(true);
+    foot = finger(p.x, p.y);
     f = await settle();
-    check('tilt: sliding the right thumb down pulls the handbrake as well', f.x === -127 && f.lt === 255 && f.rt === 0, show(f));
+    check('tilt: accelerating by itself, the right thumb is the handbrake', f.lt === 255 && f.rt === 0, show(f));
+    foot.up();
+    f = await settle();
+    var released = f.lt === 0 && f.rt === 255;
+    thumb = finger(s.x, s.y);
+    f = await settle();
+    check('tilt: accelerating by itself, the left thumb does nothing', released && f.lt === 0 && f.rt === 255, show(f));
+    thumb.up();
+    before = game.frames.length;
+    foot = finger(p.x, p.y);
+    await slideBy(foot, p.x, p.y, -12, 40);
+    f = await settle(200);
+    tiltShots = shotsSince(before);
+    check('tilt: accelerating by itself, sliding the right thumb up fires ahead', tiltShots.ahead.runs === 1 && tiltShots.behind.runs === 0, show(f));
+    setAuto(false);
     foot.up();
     await holdWheel(12);
     finger(gear.x, gear.y).up();
@@ -1610,12 +1693,7 @@
     await settle();
   }
 
-  async function testCarried() {
-    print('\n# coming from the other page');
-    var url = api.pageUrl('https', 'buttons').replace(/^.*#/, '#').replace('sensitivity=normal', 'sensitivity=high') + '&rubbish=1&feedback=7';
-    w.localStorage.clear();
-    var id = /id=([0-9a-f]{32})/.exec(url)[1];
-    w.location.hash = url;
+  async function reloadPage() {
     await new Promise(function (resolve) {
       frame.onload = resolve;
       w.location.reload();
@@ -1623,9 +1701,27 @@
     w = frame.contentWindow;
     doc = w.document;
     api = w.RacetasticController;
+  }
+
+  async function testCarried() {
+    print('\n# coming from the other page');
+    var url = api.pageUrl('https', 'buttons').replace(/^.*#/, '#').replace('sensitivity=normal', 'sensitivity=high') + '&rubbish=1&feedback=7';
+    w.localStorage.clear();
+    var id = /id=([0-9a-f]{32})/.exec(url)[1];
+    w.location.hash = url;
+    await reloadPage();
     check('takes over id, name and choices, and cleans the address', w.localStorage.getItem('racetastic.id') === id &&
-      doc.getElementById('name').value === 'Tester' && api.state.method === 'buttons' && api.state.sensitivity === 'high' &&
+      doc.getElementById('name').value === 'Tester' && api.state.method === 'buttons' && api.state.sensitivity === 'high' && !api.state.autoAccel &&
       doc.getElementById('controlsName').textContent === 'Buttons' && w.location.hash === '', w.location.href);
+    // A phone from before auto-accelerate was the rule, with a control method that is gone.
+    w.localStorage.clear();
+    w.localStorage.setItem('racetastic.autoAccel', '0');
+    w.localStorage.setItem('racetastic.method', 'one');
+    await reloadPage();
+    var started = api.state.autoAccel && api.state.method === 'thumbs';
+    setAuto(false);
+    await reloadPage();
+    check('an older phone starts over once with auto-accelerate; what its player chooses then is kept', started && !api.state.autoAccel);
     doc.getElementById('controls').click();
     check('the join screen opens the same menu', box('settings').width > 0 && box('leave').width === 0);
   }

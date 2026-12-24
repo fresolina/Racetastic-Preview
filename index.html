@@ -12,9 +12,13 @@
     h2 { margin-top: 0; }
     p { font-size: 1.05rem; line-height: 1.6; max-width: 60ch; color: #97a0af; }
     .card { margin-top: 28px; padding: 24px; border-radius: 14px; background: rgba(30, 36, 50, 0.9); border: 1px solid rgba(255, 255, 255, 0.08); }
-    .latest { display: inline-block; margin: 8px 0 24px; padding: 12px 20px; border-radius: 8px; background: #e8b04b; color: #1c1406; font-weight: 700; text-decoration: none; }
-    .latest + .latest { margin-left: 8px; }
+    .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 24px; }
+    .latest { padding: 12px 20px; border-radius: 8px; background: #e8b04b; color: #1c1406; font-weight: 700; text-decoration: none; }
     .latest.download { background: transparent; color: #e8b04b; border: 1px solid #e8b04b; padding: 11px 19px; }
+    .hint { margin-bottom: 0; color: #97a0af; font-size: 0.95rem; line-height: 1.6; }
+    .hint summary { color: #c9d0dc; }
+    .hint ol { margin: 8px 0 0; padding-left: 24px; }
+    .hint li + li { margin-top: 4px; }
     ul { list-style: none; padding: 0; margin: 0; }
     a.version-link { color: #86aeff; text-decoration: none; font-weight: 600; }
     a.version-link:hover { text-decoration: underline; }
@@ -32,15 +36,34 @@
 <body>
   <main>
     <h1>Racetastic</h1>
-    <p>Builds of the game, to play in the browser or to download for Windows. A new build is published for every release; each one keeps its own link, and the buttons below always get the newest.</p>
-    <a class="latest" href="latest/">Play the latest build</a>
-    <a class="latest download" href="versions/1.3.0/Racetastic-1.3.0-windows.zip">Download for Windows</a>
+    <p>Builds of the game, to play in the browser or to download for Windows or Mac. A new build is published for every release; each one keeps its own link, and the buttons below always get the newest.</p>
+    <div class="buttons">
+      <a class="latest" href="latest/">Play the latest build</a>
+      <a class="latest download" href="versions/1.3.0/Racetastic-1.3.0-windows.zip">Download for Windows</a>
+    </div>
     <section class="card">
       <h2>Builds</h2>
       <ul>
+        <li><a class="version-link" href="versions/1.4.0/">1.4.0  2026-12-24 (4bec686d)</a>
+          <details open><summary>What's new</summary><div class="notes">
+<h3>Features</h3>
+<ul>
+<li>50cc, 100cc and 150cc, sharper small steering, and the lobby lets go of gone phones</li>
+<li>a Mac version to download from the preview page</li>
+<li>an Android version that hosts the game on a TV</li>
+<li>fire backwards, simpler phone controls, and a buzz when hit</li>
+<li>the preview page offers the Windows build for download</li>
+<li>two new tracks, Ring for beginners and Avalanche with a jump and an ice run</li>
+</ul>
+<h3>Bug Fixes</h3>
+<ul>
+<li>karts answer a press a frame sooner</li>
+</ul>
+          </div></details>
+        </li>
         <li><a class="version-link" href="versions/1.3.0/">1.3.0  2026-12-23 (5c3f316f)</a>
           <a class="download-link" href="versions/1.3.0/Racetastic-1.3.0-windows.zip">Windows</a>
-          <details open><summary>What's new</summary><div class="notes">
+          <details><summary>What's new</summary><div class="notes">
 <h3>Features</h3>
 <ul>
 <li>everybody picks their car at the same time, on their phone or on the TV</li>

@@ -10,7 +10,6 @@
   --edge-b: 14px;
   /* Set by the script from its millimetre constants. */
   --lock: 62px;
-  --brake: 50px;
   --fire-height: 36%;
   --brake-width: 40%;
 }
@@ -199,13 +198,14 @@ body:not([data-layout="cars"]) .ofCars, body:not([data-layout="tracks"]) .ofTrac
   fill: rgba(255, 255, 255, 0.16);
 }
 .glyph.wide { width: 184px; height: 184px; margin: -92px 0 0 -92px; }
-/* A smaller reminder along the bottom of a zone. */
+/* A smaller reminder along the bottom of the steering half, where that thumb also pulls the handbrake. */
 .hint {
+  display: none;
   position: absolute; left: 8px; right: 8px; bottom: 10px;
-  display: flex;
   justify-content: center;
   gap: 4px;
 }
+body.left-pulls .hint { display: flex; }
 .hint svg { width: 28px; height: 28px; fill: rgba(255, 255, 255, 0.34); }
 
 /* Left half: steering, blue. */
@@ -220,10 +220,15 @@ body.brake #pedal { background: #c93a2c; }
 body.brake #pedal .stop { display: block; }
 body.brake #pedal .go { display: none; }
 body.accel #pedal .glyph, body.brake #pedal .glyph { fill: rgba(255, 255, 255, 0.4); }
+/* With auto-accelerate this thumb is the handbrake: its sign at all times, and dull red until it is held. */
+body.right-brakes:not(.brake) #pedal { background: #4a211c; }
+body.right-brakes #pedal .stop { display: block; }
+body.right-brakes #pedal .go { display: none; }
+body.right-brakes:not(.brake) #pedal .glyph { fill: rgba(255, 255, 255, 0.24); }
 
 /* What the other control methods show instead. All of it is in the page, and hidden where it does
    not belong. */
-.half, .part, .glyph.brakes, .glyph.steers, #tiltBar, #pedalMark .rail { display: none; }
+.half, .part, .glyph.brakes, #tiltBar { display: none; }
 
 /* Buttons: two to steer; handbrake, go and fire. */
 .half, .part { position: absolute; align-items: center; justify-content: center; border-radius: 18px; }
@@ -235,23 +240,30 @@ body.side-left .half.left, body.side-right .half.right { background: #2a6db5; }
 .part { top: calc(var(--fire-height) + 4px); bottom: 0; }
 .brakePart { left: 0; width: calc(var(--brake-width) - 4px); background: #4a211c; }
 .goPart { left: calc(var(--brake-width) + 4px); right: 0; background: #173b29; }
-.firePart { left: 0; right: 0; top: 0; bottom: calc(100% - var(--fire-height) + 4px); background: #2f2810; }
+.firePart { top: 0; bottom: calc(100% - var(--fire-height) + 4px); background: #2f2810; }
+.firePart.behind { left: 0; width: calc(var(--brake-width) - 4px); }
+.firePart.ahead { left: calc(var(--brake-width) + 4px); right: 0; }
+.firePart.behind svg, .itemTint.behind { transform: rotate(180deg); }
+/* Nothing to hold to go: the handbrake takes that place too. */
+body.auto .brakePart { width: 100%; }
 .firePart svg { width: 54px; height: 54px; }
 body.accel .goPart { background: #1f9d52; }
 body.brake .brakePart { background: #c93a2c; }
 body.item .firePart { background: #ffb300; }
 body.item .firePart svg { fill: #2a1c00; }
 body[data-method="buttons"] .half, body[data-method="buttons"] .part { display: flex; }
+body[data-method="buttons"].auto .goPart { display: none; }
 body[data-method="buttons"] #steer, body[data-method="buttons"] #pedal { background: none; }
-body[data-method="buttons"] #drive .zone > .glyph, body[data-method="buttons"] #drive .hint,
-body[data-method="buttons"] #drive .mark, body[data-method="buttons"] #itemTint { display: none; }
+body[data-method="buttons"] #drive .zone > .glyph, body[data-method="buttons"] #drive .mark,
+body[data-method="buttons"] .itemTint { display: none; }
 
-/* Tilt: the left half is the handbrake, and a bar along the bottom shows the steering. */
+/* Tilt: a bar along the bottom shows the steering. The left half is the handbrake, or with auto-accelerate,
+   where the right one is, nothing. */
 body[data-method="tilt"] #steer { background: #4a211c; }
 body[data-method="tilt"].steering #steer { background: #c93a2c; }
+body[data-method="tilt"].auto #steer { background: #0d1a28; }
 body[data-method="tilt"] #steer .slide, body[data-method="tilt"] #steerMark { display: none; }
-body[data-method="tilt"] #pedal .hint { display: none; }
-body[data-method="tilt"] .glyph.brakes, body[data-method="tilt"] #tiltBar { display: block; }
+body[data-method="tilt"]:not(.auto) .glyph.brakes, body[data-method="tilt"] #tiltBar { display: block; }
 .tiltRail {
   position: relative;
   height: 14px;
@@ -267,28 +279,24 @@ body[data-method="tilt"] .glyph.brakes, body[data-method="tilt"] #tiltBar { disp
 }
 #tiltBar { position: absolute; left: 32%; right: 32%; bottom: calc(var(--edge-b) + 14px); pointer-events: none; }
 
-/* One thumb: the pedals take the whole pad, with steering arrows on both sides of them. */
-body[data-method="one"] #steer { display: none; }
-body[data-method="one"] #pedal { left: var(--edge-l); }
-body[data-method="one"] .glyph.steers { display: block; width: 330px; height: 132px; margin: -66px 0 0 -165px; }
-body[data-method="one"] #pedalMark .rail { display: block; }
-
-/* A missile is ready: the top of the right half turns amber. */
-#itemTint {
+/* A missile is ready: the top and the bottom of the right half turn amber, each with the way it fires. The
+   bottom one is the top one turned round. */
+.itemTint {
   position: absolute; left: 0; right: 0; top: 0;
-  height: 40%;
+  height: 34%;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(#ffb300, #ffb300 62%, rgba(255, 179, 0, 0));
+  background: linear-gradient(#ffb300, #ffb300 70%, rgba(255, 179, 0, 0));
   fill: #2a1c00;
   opacity: 0;
   transition: opacity 120ms;
 }
-#itemTint .flick { width: 26px; height: 26px; opacity: 0.75; }
-#itemTint .fire { width: 54px; height: 54px; }
-body.item #itemTint { opacity: 1; }
+.itemTint.behind { top: auto; bottom: 0; }
+.itemTint .slideTo { width: 26px; height: 26px; opacity: 0.75; }
+.itemTint .fire { width: 54px; height: 54px; }
+body.item .itemTint { opacity: 1; }
 
 /* Where the thumb is. Each mark sits at its zone's corner and the script moves it. */
 .mark {
@@ -321,19 +329,6 @@ body.steering #steerMark, body.pedalling #pedalMark { opacity: 1; }
   background: rgba(255, 255, 255, 0.16);
   will-change: transform;
 }
-/* Pedals: a ring where the thumb landed, a line at the depth where the handbrake comes on. */
-#pedalMark .ring {
-  left: -10px; top: -10px;
-  width: 20px; height: 20px;
-  border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.5);
-}
-#pedalMark .line {
-  left: -70px; width: 140px;
-  top: calc(var(--brake) - 2px); height: 4px;
-  border-radius: 2px;
-  background: rgba(255, 255, 255, 0.45);
-}
 
 /* Short washes of white: fired, button taken. The script puts "flash" on an element for each
    gesture and takes it off after FlashMs (400 ms), so every animation on .flash must be shorter. */
@@ -342,6 +337,9 @@ body.steering #steerMark, body.pedalling #pedalMark { opacity: 1; }
   background: #fff;
   opacity: 0;
 }
+/* Fired: the end of the zone that the thumb slid to. */
+#fireFlash[data-way="ahead"] { bottom: 50%; }
+#fireFlash[data-way="behind"] { top: 50%; }
 .flash.wash, .flash > .wash { animation: wash 220ms ease-out; }
 @keyframes wash { from { opacity: 0.85; } to { opacity: 0; } }
 
@@ -725,6 +723,7 @@ body.settings-open #settings { display: flex; }
 .tile[aria-pressed="true"] { border-color: #4da3ff; background: #17324f; }
 .tile[aria-pressed="true"] svg { fill: #fff; }
 #settings #how { min-height: 2.6em; font-size: 14px; opacity: 0.85; }
+#settings #howBuzz { font-size: 13px; opacity: 0.7; }
 #openSecure { display: none; }
 body.ask-secure #openSecure { display: block; }
 .tiltRow { display: none; align-items: center; gap: 22px; padding-left: 12px; }
