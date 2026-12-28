@@ -126,8 +126,9 @@
         <svg class="trophy" viewBox="0 0 48 48" aria-hidden="true"><path d="M13 5h22v13a11 11 0 0 1-22 0z"/><path d="M14 8H5v5a9 9 0 0 0 9 9v-4.5a4.5 4.5 0 0 1-4.5-4.5v-.5H14zM34 8h9v5a9 9 0 0 1-9 9v-4.5a4.5 4.5 0 0 0 4.5-4.5v-.5H34z"/><rect x="21" y="27" width="6" height="10"/><rect x="13" y="36" width="22" height="7" rx="2"/></svg>
       </div>
       <div id="pickName"></div>
-      <!-- A car: speed, acceleration and handling, each a bar of five steps, as on the TV. -->
+      <!-- The player's setup follows them across all cars. -->
       <div class="ratings ofCars">
+        <button id="tune" aria-expanded="false" aria-controls="tuning">Tune</button>
         <div id="carSpeed" class="rating" data-level="0"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M9.86 40.14A20 20 0 1 1 38.14 40.14L34.25 36.25A14.5 14.5 0 1 0 13.75 36.25z"/><path d="M21.5 23.5l13-10-8 14.5z"/><circle cx="24" cy="26" r="4.5"/></svg><i></i><i></i><i></i><i></i><i></i></div>
         <div id="carAcceleration" class="rating" data-level="0"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M4 8h10l12 16-12 16H4l12-16zM22 8h10l12 16-12 16H22l12-16z"/></svg><i></i><i></i><i></i><i></i><i></i></div>
         <div id="carHandling" class="rating" data-level="0"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill-rule="evenodd" d="M3 24a21 21 0 1 0 42 0a21 21 0 1 0 -42 0zM8.5 24a15.5 15.5 0 1 0 31 0a15.5 15.5 0 1 0 -31 0z"/><circle cx="24" cy="24" r="5.5"/><rect x="5" y="21.25" width="38" height="5.5"/><rect x="21.25" y="24" width="5.5" height="19"/></svg><i></i><i></i><i></i><i></i><i></i></div>
@@ -140,6 +141,40 @@
       </div>
     </div>
     <div id="carGrid" class="grid ofCars"></div>
+    <div id="tuning" class="ofCars">
+      <div class="tunePresets">
+        <button data-preset="333">Balanced</button><button data-preset="522">Speed</button>
+        <button data-preset="252">Acceleration</button><button data-preset="225">Handling</button>
+      </div>
+      <div class="tuneRow">
+        <button data-adjust="-1" aria-label="Decrease Speed">−</button>
+        <div><span>Speed</span><b id="level0">3</b><div class="rating" data-level="3"><i></i><i></i><i></i><i></i><i></i></div></div>
+        <button data-adjust="1" aria-label="Increase Speed">+</button>
+      </div>
+      <div class="tuneRow">
+        <button data-adjust="-2" aria-label="Decrease Acceleration">−</button>
+        <div><span>Acceleration</span><b id="level1">3</b><div class="rating" data-level="3"><i></i><i></i><i></i><i></i><i></i></div></div>
+        <button data-adjust="2" aria-label="Increase Acceleration">+</button>
+      </div>
+      <div class="tuneRow">
+        <button data-adjust="-3" aria-label="Decrease Handling">−</button>
+        <div><span>Handling</span><b id="level2">3</b><div class="rating" data-level="3"><i></i><i></i><i></i><i></i><i></i></div></div>
+        <button data-adjust="3" aria-label="Increase Handling">+</button>
+      </div>
+      <div id="paintChoices" role="group" aria-label="Car color" hidden>
+        <button data-paint="0" aria-label="Red" style="--paint:#ec343c"></button>
+        <button data-paint="1" aria-label="Blue" style="--paint:#2189e8"></button>
+        <button data-paint="2" aria-label="Yellow" style="--paint:#ffd000"></button>
+        <button data-paint="3" aria-label="Green" style="--paint:#28aa46"></button>
+        <button data-paint="4" aria-label="Orange" style="--paint:#ff8c18"></button>
+        <button data-paint="5" aria-label="Purple" style="--paint:#a050dc"></button>
+        <button data-paint="6" aria-label="White" style="--paint:#f6f6fa"></button>
+        <button data-paint="7" aria-label="Sky" style="--paint:#6ed2ff"></button>
+        <button data-paint="8" aria-label="Lime" style="--paint:#b0ec3c"></button>
+        <button data-paint="9" aria-label="Black" style="--paint:#343443"></button>
+      </div>
+      <button id="tuneDone">Done</button>
+    </div>
     <div id="trackGrid" class="grid ofTracks"></div>
   </div>
 

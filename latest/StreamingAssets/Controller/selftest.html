@@ -324,6 +324,16 @@
     return doc.getElementById(id).getBoundingClientRect();
   }
 
+  // A cancelled touchstart suppresses the click a browser would generate for a tap.
+  function tapButton(button) {
+    var b = button.getBoundingClientRect();
+    var target = doc.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+    var start = new w.Event('touchstart', { bubbles: true, cancelable: true });
+    var allowed = target && button.contains(target) && target.dispatchEvent(start);
+    check('touch reaches ' + (button.id || button.textContent) + ' and allows a click', !!allowed);
+    if (allowed) target.click();
+  }
+
   function middle(id) {
     var b = box(id);
     return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
@@ -470,14 +480,15 @@
       await sleep(2000);
       return;
     }
-    if (view === 'cars' || view === 'carsready') {
+    if (view === 'cars' || view === 'carsready' || view === 'tuning') {
       await stockShelf(many || 40);
       shelf.missing = { 'cars/test-16.png': true };   // one that the game has not made yet
       w.XMLHttpRequest = FakeRequest;
       await joinGame('menu');
       game.say({ t: 'cars', cars: shelf.cars });
       game.say({ t: 'layout', layout: 'cars' });
-      game.say({ t: 'pick', of: 'cars', round: 1, index: 13, ready: view === 'carsready' });
+      game.say({ t: 'pick', of: 'cars', round: 1, index: 13, ready: view === 'carsready', tune: 333, paint: 0 });
+      if (view === 'tuning') doc.getElementById('tune').click();
       await sleep(2000);
       return;
     }
@@ -937,6 +948,26 @@
       tile(0) === first && grid.scrollTop === 0 && shelf.asked.length === 0 && doc.body.getAttribute('data-link') === 'open', shelf.asked.length + ' requests');
     touchTile(3).up();
     check('and choosing goes on, counted from 1 again', game.heard() === 1 && shows(3) && lastPick() === '{"t":"pick","of":"cars","round":5,"index":3,"ready":false}');
+
+    game.say({ t: 'pick', of: 'cars', round: 6, index: 3, ready: false, tune: 333, paint: 0 });
+    tapButton(doc.getElementById('tune'));
+    check('the tuning panel opens over the grid', box('tuning').width > 300 && box('tuneDone').height >= 38);
+    tapButton(doc.querySelector('[data-paint="5"]'));
+    check('paint changes without spending points', JSON.parse(lastPick()).paint === 5 && JSON.parse(lastPick()).tune === 333);
+    tapButton(doc.querySelector('[data-adjust="1"]'));
+    check('one more speed trades one acceleration', JSON.parse(lastPick()).tune === 423 &&
+      doc.getElementById('carAcceleration').getAttribute('data-level') === '2');
+    tapButton(doc.querySelector('[data-preset="225"]'));
+    check('the handling preset is sent immediately', JSON.parse(lastPick()).tune === 225);
+    tapButton(doc.getElementById('tuneDone'));
+    touchTile(4).up();
+    check('the setup follows the player to another car', shows(4) && JSON.parse(lastPick()).paint === 5 && JSON.parse(lastPick()).tune === 225);
+    tapButton(doc.getElementById('tune'));
+    tapButton(doc.querySelector('[data-preset="333"]'));
+    check('Balanced restores three equal bars', JSON.parse(lastPick()).tune === 333);
+    game.say({ t: 'pick', of: 'cars', round: 6, index: 4, ready: true, tune: 522, n: game.heard() });
+    check('a ready pick closes tuning and restores the host setup', !box('tuning').width &&
+      doc.getElementById('carSpeed').getAttribute('data-level') === '5');
 
     // Nothing is loaded behind the driver's back.
     shelf.asked = [];

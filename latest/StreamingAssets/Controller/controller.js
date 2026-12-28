@@ -1035,6 +1035,9 @@
       ready: false,         // the player has chosen it, or voted for it
       round: 0,             // which selection this is, as the game counts them; 0 until it says
       pickNo: 0,            // the number of the newest pick sent from this list on this connection
+      tuning: 0,            // only present when this host supports player tuning
+      paint: null,
+      editing: false,
       votes: [],            // how many players voted for each; the game counts them for tracks only
       winner: -1,           // the one that won the vote, while the game shows it
       grid: null,           // the element that scrolls
@@ -1149,12 +1152,18 @@
       return;
     }
     if (message.round !== list.round) {
+      list.editing = false;
       list.votes = [];   // those were of another round; the game says the new ones after this
       list.winner = -1;
     }
     list.round = message.round;
     list.index = clamp(Math.round(message.index), 0, Math.max(0, list.items.length - 1));
     list.ready = message.ready;
+    if (list === state.cars) {
+      list.tuning = message.tune || 0;
+      list.paint = typeof message.paint === 'number' ? message.paint : null;
+      if (list.ready) list.editing = false;
+    }
   }
 
   // How the vote for the track stands.
@@ -1183,7 +1192,11 @@
     list.index = index;
     list.ready = ready;
     list.pickNo = ++state.pickNo;
-    sendText({ t: 'pick', of: list.name, round: list.round, index: index, ready: ready, n: list.pickNo });
+    var pick = { t: 'pick', of: list.name, round: list.round, index: index, ready: ready, n: list.pickNo };
+    if (list.tuning) pick.tune = list.tuning;
+    if (list.paint != null) pick.paint = list.paint;
+    if (ready) list.editing = false;
+    sendText(pick);
     buzz(TickBuzzMs, 'tick');
     return true;
   }
@@ -1217,7 +1230,10 @@
   }
 
   // Whether a finger on this element may scroll the grid. While the winner is shown nothing scrolls.
-  function scrollsGrid(element) {
+  // Native tuning buttons need the click generated after touchend. Cancelling
+  // touchstart on their parent suppresses that click on phones.
+  function nativePickerTouch(element) {
+    if (element === byId('tune') || byId('tuning').contains(element)) return true;
     var list = shownList();
     return !!list && !hasWinner(list) && list.grid.contains(element);
   }
@@ -1333,8 +1349,37 @@
     }
   }
 
+  function levels(code) {
+    return [Math.floor(code / 100), Math.floor(code / 10) % 10, code % 10];
+  }
+
+  function tune(code, paint) {
+    var cars = state.cars;
+    if (shownList() !== cars || !cars.editing || cars.ready || !canSend() || !cars.round || !cars.items[cars.index]) return;
+    cars.tuning = Number(code);
+    if (paint != null) cars.paint = Number(paint);
+    choose(cars, cars.index, false);
+    render();
+  }
+
+  // Match PlayerTuning.Adjust. A whole setup travels with the pick even when
+  // several taps arrive between two frames of the game.
+  function adjust(value) {
+    var bars = levels(state.cars.tuning);
+    var field = Math.abs(value) - 1, step = value > 0 ? 1 : -1;
+    var next = (field + 1) % 3, last = (field + 2) % 3;
+    var other = step * (bars[next] - bars[last]) >= 0 ? next : last;
+    bars[field] += step;
+    if (bars[field] < 1 || bars[field] > MaxRating) return;
+    bars[other] -= step;
+    tune(bars.join(''));
+  }
+
   function renderPicker() {
     var list = shownList();
+    var canTune = list === state.cars && !!list.tuning;
+    flag('can-tune', canTune);
+    flag('tuning', canTune && list.editing && !list.ready);
     flag('winner', hasWinner(list));
     if (!list) {
       return;
@@ -1348,9 +1393,6 @@
     put('pick.view', [gridMoves, index, hasWinner(list)].join(':'), function () {
       var item = list.items[index] || cleanItem(null);
       el.pickName.textContent = item.name;
-      el.carSpeed.setAttribute('data-level', item.speed);
-      el.carAcceleration.setAttribute('data-level', item.acceleration);
-      el.carHandling.setAttribute('data-level', item.handling);
       el.trackLaps.textContent = item.laps || '';
       el.trackLaps.parentNode.classList[item.laps ? 'add' : 'remove']('known');
       showPicture(list, index, el.pickView, el.pickPicture);
@@ -1358,6 +1400,26 @@
         list.tiles[i].classList[i === index ? 'add' : 'remove']('on');
       }
       keepInGrid(list.grid, list.tiles[index]);
+    });
+    put('pick.tuning', [list.name, gridMoves, index, list.tuning, list.paint, list.editing].join(':'), function () {
+      var car = list.items[index] || cleanItem(null);
+      var bars = canTune ? levels(list.tuning) : [car.speed, car.acceleration, car.handling];
+      [el.carSpeed, el.carAcceleration, el.carHandling].forEach(function (bar, i) {
+        bar.setAttribute('data-level', bars[i]);
+        var level = byId('level' + i);
+        level.textContent = bars[i];
+        level.nextElementSibling.setAttribute('data-level', bars[i]);
+      });
+      var presets = document.querySelectorAll('[data-preset]');
+      for (var i = 0; i < presets.length; i++) {
+        presets[i].setAttribute('aria-pressed', Number(presets[i].getAttribute('data-preset')) === list.tuning ? 'true' : 'false');
+      }
+      var colors = byId('paintChoices');
+      colors.hidden = list.paint == null;
+      for (var j = 0; j < colors.children.length; j++) {
+        colors.children[j].setAttribute('aria-pressed', j === list.paint ? 'true' : 'false');
+      }
+      byId('tune').setAttribute('aria-expanded', list.editing ? 'true' : 'false');
     });
     put('pick.votes', [gridMoves, index, list.votes.join(',')].join(':'), function () {
       showVotes(el.pickVotes, list.votes[index]);
@@ -2474,6 +2536,15 @@
       join();
     });
     onClick('settingsDone', closeSettings);
+    onClick('tune', function () {
+      dropTouches();
+      state.cars.editing = !state.cars.editing;
+      render();
+    });
+    onClick('tuneDone', function () { state.cars.editing = false; render(); });
+    onPick('data-preset', tune);
+    onPick('data-adjust', adjust);
+    onPick('data-paint', function (paint) { tune(state.cars.tuning, paint); });
     onClick('controls', openSettings);
     onClick('openSecure', openSecurePage);
     onClick('joinTilt', openSecurePage);
@@ -2504,13 +2575,13 @@
     // The page must never scroll, zoom, select text or open a menu under the player's thumbs.
     var active = { passive: false };
     el.pad.addEventListener('touchstart', function (event) {
-      if (!scrollsGrid(event.target)) {   // there it would keep the grid from scrolling
+      if (!nativePickerTouch(event.target)) {
         event.preventDefault();
       }
     }, active);
     document.addEventListener('touchmove', function (event) {
-      if (scrollsGrid(event.target)) {
-        return;   // the browser scrolls it
+      if (nativePickerTouch(event.target)) {
+        return;   // allow native scrolling
       }
       // The controller menu may be higher than a small phone, and then it scrolls.
       var inMenu = state.settingsOpen && byId('settings').contains(event.target);

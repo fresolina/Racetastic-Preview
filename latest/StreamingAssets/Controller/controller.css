@@ -541,6 +541,69 @@ body.ready .pickTick { display: block; animation: stamp 200ms ease-out; }
 .rating[data-level="1"] i:nth-of-type(-n+1), .rating[data-level="2"] i:nth-of-type(-n+2),
 .rating[data-level="3"] i:nth-of-type(-n+3), .rating[data-level="4"] i:nth-of-type(-n+4),
 .rating[data-level="5"] i { background: currentColor; }
+#tune, #tuning { display: none; }
+body.can-tune .ratings { align-items: center; gap: 5px; }
+body.can-tune .ratings .rating { flex: 1 1 0; min-width: 0; }
+body.can-tune .ratings .rating svg { margin-right: 3px; }
+body.can-tune:not(.ready) #tune {
+  display: block;
+  flex: none;
+  padding: 0 12px;
+  height: 40px;
+  border-radius: 12px;
+  font: bold 16px system-ui, sans-serif;
+  background: #ffc830;
+  color: #141d2a;
+}
+body.tuning #carGrid { visibility: hidden; }
+body.tuning #tuning {
+  touch-action: pan-y;
+  position: absolute;
+  left: calc(50% + 5px); right: var(--edge-r);
+  top: var(--edge-t); bottom: var(--edge-b);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-evenly;
+  padding: 0 10px;
+  background: #1b2430;
+  border-radius: 18px;
+  overflow: auto;
+}
+#tuning button {
+  color: white; background: #344355; border-radius: 10px;
+  font: bold 15px system-ui, sans-serif;
+  min-height: 38px;
+}
+#tuning button:active, #tuning button[aria-pressed="true"] { color: #141d2a; background: #ffc830; }
+.tunePresets { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.tuneRow { display: flex; align-items: center; gap: 10px; min-height: 45px; }
+#tuning .tuneRow button { width: 16%; font-size: 24px; }
+.tuneRow > div { flex: 1; text-align: left; font-weight: bold; font-size: 15px; }
+.tuneRow b { float: right; }
+.tuneRow .rating { margin-top: 4px; }
+.tuneRow:nth-child(3) .rating { color: #ffc830; }
+.tuneRow:nth-child(4) .rating { color: #4da3ff; }
+#paintChoices:not([hidden]) { display: flex; gap: 2px; }
+#tuning [data-paint] {
+  flex: 1;
+  padding: 0;
+  background: var(--paint);
+  border: 2px solid rgba(255,255,255,.25);
+  border-radius: 9px;
+}
+#tuning button[data-paint][aria-pressed="true"] {
+  background: var(--paint);
+  border-color: white;
+  box-shadow: inset 0 0 0 3px #141d2a;
+}
+#tuning [data-paint][aria-pressed="true"]::after {
+  content: "✓"; color: white; text-shadow: 0 1px 3px black, 0 0 2px black;
+}
+@media (max-height: 330px) {
+  #tuning button { min-height: 34px; }
+  .tuneRow { min-height: 41px; }
+}
+#tuning #tuneDone { background: #1b8246; }
 .pickButtons { flex: none; display: flex; height: 21%; min-height: 60px; }
 #pickBack { flex: 0 0 27%; margin-right: 8px; }
 /* As high as the ratings, so that the picture is as large for a track as for a car. */
