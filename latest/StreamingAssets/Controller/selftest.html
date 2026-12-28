@@ -952,8 +952,27 @@
     game.say({ t: 'pick', of: 'cars', round: 6, index: 3, ready: false, tune: 333, paint: 0 });
     tapButton(doc.getElementById('tune'));
     check('the tuning panel opens over the grid', box('tuning').width > 300 && box('tuneDone').height >= 38);
+    // The big picture follows the paint. The game makes such a picture only once it is wanted.
+    var bigPicture = doc.getElementById('pickPicture');
+    var pictureFrom = async function (old) {
+      for (var n = 0; n < 80 && bigPicture.src === old; n++) { await sleep(25); }
+      return bigPicture.src !== old;
+    };
+    var plain = bigPicture.src;
+    check('without a picture in the paint, the car is shown as in the grid', plain === tile(3).querySelector('img').src);
+    shelf.blobs['cars/test-3-0.png'] = blobOf(paintCar(20));
+    check('the car is shown in the player\'s paint', await pictureFrom(plain) && tile(3).querySelector('img').src === plain);
+    var first0 = bigPicture.src;
     tapButton(doc.querySelector('[data-paint="5"]'));
     check('paint changes without spending points', JSON.parse(lastPick()).paint === 5 && JSON.parse(lastPick()).tune === 333);
+    await sleep(100);
+    check('the paint before stays until the new one is made', bigPicture.src === first0);
+    shelf.blobs['cars/test-3-5.png'] = blobOf(paintCar(21));
+    check('the car changes to the new paint', await pictureFrom(first0) && bigPicture.src !== plain);
+    tapButton(doc.querySelector('[data-paint="0"]'));
+    await sleep(50);
+    check('a paint seen before is there at once', bigPicture.src === first0);
+    tapButton(doc.querySelector('[data-paint="5"]'));
     tapButton(doc.querySelector('[data-adjust="1"]'));
     check('one more speed trades one acceleration', JSON.parse(lastPick()).tune === 423 &&
       doc.getElementById('carAcceleration').getAttribute('data-level') === '2');
@@ -962,6 +981,7 @@
     tapButton(doc.getElementById('tuneDone'));
     touchTile(4).up();
     check('the setup follows the player to another car', shows(4) && JSON.parse(lastPick()).paint === 5 && JSON.parse(lastPick()).tune === 225);
+    check('which is not left with the picture of the car before', bigPicture.src === tile(4).querySelector('img').src);
     tapButton(doc.getElementById('tune'));
     tapButton(doc.querySelector('[data-preset="333"]'));
     check('Balanced restores three equal bars', JSON.parse(lastPick()).tune === 333);

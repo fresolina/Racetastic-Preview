@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
-    <meta name="build-version" content="3f250ffc991c47ac8e4d3aefe3280d4b">
+    <meta name="build-version" content="b24d8dccf6034558ba88c45c21092ef6">
     <title>Racetastic</title>
     <link rel="icon" href="TemplateData/icons/icon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="TemplateData/style.css">
@@ -48,6 +48,69 @@
       </div>
     </div>
     <script>
+      // Unity asks for its shaders one at a time while the game sets itself up, and the browser compiles each before it goes
+      // on, which is most of a first visit. This has it compile them side by side from the start, on a device of its own: the
+      // browser keeps the results, and Unity finds them there. The list is of this build, recorded by running it
+      // (Tools~/record-web-shaders.js in the starter kit, which writes its name here). Without one, or where a shader does
+      // not fit the device, Unity compiles as it always has.
+      const shaderList = "SHADER_LIST";
+      const shadersAtOnce = 8;
+      let stopCompiling = () => {};
+      // Told how many shaders are compiled, of how many. The loading screen shows it.
+      let showCompiling = () => {};
+
+      async function compileShaders() {
+        // Only Chrome and its relatives, on computers: other browsers are not known to share compiled shaders between
+        // devices, and would do the work twice. Phones are not measured.
+        const browser = navigator.userAgentData;
+        if (!shaderList.startsWith("Build/") || !navigator.gpu || !browser || browser.mobile || browser.platform === "Android") return;
+        const response = await fetch(shaderList);
+        if (!response.ok) return;
+        const list = await response.json();
+        const adapter = await navigator.gpu.requestAdapter(list.adapter);
+        if (!adapter) return;
+        const device = await adapter.requestDevice({
+          requiredFeatures: list.features.filter((feature) => adapter.features.has(feature)),
+          requiredLimits: Object.fromEntries(Object.entries(list.limits).filter(([name, value]) => value <= adapter.limits[name])),
+        });
+        // A shader that does not fit this device is Unity's to deal with, if it asks for it at all.
+        device.addEventListener("uncapturederror", (event) => event.preventDefault());
+        let stopped = false;
+        stopCompiling = () => {
+          stopped = true;
+          device.destroy();
+        };
+
+        const once = (make) => {
+          const made = [];
+          return (index) => (made[index] ??= make(index));
+        };
+        const shader = once((i) => device.createShaderModule({ code: list.shaders[i] }));
+        const group = once((i) => device.createBindGroupLayout(list.groups[i]));
+        const layout = once((i) => device.createPipelineLayout({ bindGroupLayouts: list.layouts[i].map((g) => (g === null ? null : group(g))) }));
+        const next = list.pipelines.values();
+        let compiled = 0;
+        showCompiling(compiled, list.pipelines.length);
+        const work = async () => {
+          for (const pipeline of next) {
+            if (stopped) return;
+            const wanted = { ...pipeline, layout: pipeline.layout === "auto" ? "auto" : layout(pipeline.layout) };
+            for (const stage of ["vertex", "fragment", "compute"]) {
+              if (wanted[stage]) wanted[stage] = { ...wanted[stage], module: shader(wanted[stage].module) };
+            }
+            try {
+              await (wanted.compute ? device.createComputePipelineAsync(wanted) : device.createRenderPipelineAsync(wanted));
+            } catch {
+              // As above.
+            }
+            showCompiling(++compiled, list.pipelines.length);
+          }
+        };
+        await Promise.all(Array.from({ length: shadersAtOnce }, work));
+      }
+      compileShaders().catch((error) => console.warn(error));
+    </script>
+    <script>
       var container = document.querySelector("#unity-container");
       var canvas = document.querySelector("#unity-canvas");
       var loadingContainer = document.querySelector("#unity-loading-container");
@@ -59,11 +122,22 @@
       const playerStarted = 0.5; // WebLoadingScreen.Started
       var loadedFraction = 0;
       var loadingGivesUp;
+      var currentStep = "";
+      var compilingShaders = "";
+      // What the player waits for: the step of the page or the game, and below it the shaders, which compile beside it.
+      function describeLoading() {
+        loadingStep.innerText = currentStep + (compilingShaders && "\n" + compilingShaders);
+      }
+      showCompiling = (compiled, all) => {
+        compilingShaders = compiled < all ? `Compiling shaders: ${compiled} of ${all}` : "";
+        describeLoading();
+      };
       function showLoading(fraction, step) {
         loadedFraction = Math.max(loadedFraction, fraction);
         loadingContainer.style.display = "block";
         progressBarFull.style.width = 100 * loadedFraction + "%";
-        if (step !== undefined) loadingStep.textContent = step;
+        if (step !== undefined) currentStep = step;
+        describeLoading();
       }
       window.gameLoading = {
         isShown: () => loadingContainer.style.display === "block",
@@ -76,6 +150,7 @@
         done: () => {
           clearTimeout(loadingGivesUp);
           loadingContainer.style.display = "none";
+          stopCompiling();
         },
       };
       var warningBanner = document.querySelector("#unity-warning");
@@ -105,12 +180,12 @@
       }
 
       var buildUrl = "Build";
-      var loaderUrl = buildUrl + "/3495337972a3baf822cedc7f3fc56729.loader.js";
+      var loaderUrl = buildUrl + "/8de0191db50a5189d1ad052595f92201.loader.js";
       var config = {
         arguments: [],
-        dataUrl: buildUrl + "/10db0978cba01817fe61849bf2ea5858.data.unityweb",
+        dataUrl: buildUrl + "/9bd64432d4014de93ddd28898f2e0089.data.unityweb",
         frameworkUrl: buildUrl + "/fbcf522c54167decc00acc81893d5e40.framework.js.unityweb",
-        codeUrl: buildUrl + "/7eb66eb356c7a69e3aa9b8385f2b9c33.wasm.unityweb",
+        codeUrl: buildUrl + "/78b2b01e659b0278078909cb1cfb0a69.wasm.unityweb",
         streamingAssetsUrl: "StreamingAssets",
 
         // If you have a custom web site structure, or want to place multiple Unity build instances on the same page,
@@ -120,7 +195,7 @@
 
         companyName: "Acurati",
         productName: "Racetastic",
-        productVersion: "1.5.0",
+        productVersion: "1.5.1",
         showBanner: unityShowBanner,
         // errorHandler: function(err, url, line) {
         //    alert("error " + err + " occurred at line " + line);

@@ -172,6 +172,8 @@
   var PictureRetryMinMs = 1000;
   var PictureRetryMaxMs = 6000;
   var PictureRetryGrowth = 1.5;
+  // A car in a newly chosen paint is made at once, so it is asked for again sooner.
+  var PaintedRetryMinMs = 200;
   var PictureMissPauseMs = 250;
   // A car's ratings go from 1 to this; 0 is unknown.
   var MaxRating = 5;
@@ -1023,6 +1025,7 @@
 
   var pictureLoads = 0;     // being fetched now, or pausing after a miss
   var pictureTimer = 0;
+  var paintedView = '';     // the car whose painted picture is the big one, by its plain picture's address
   var gridMoves = 0;        // counts the times the one in view must be drawn, and brought on screen, again
 
   // A list of what the player chooses from, and all that belongs to it. Its name is that of the layout
@@ -1101,9 +1104,11 @@
     for (i = 0; i < items.length; i++) {
       var address = items[i].picture;
       if (address && !kept[address]) {
-        kept[address] = list.pictures[address] ||
-          { url: '', loading: false, waitMs: PictureRetryMinMs, after: 0, dropped: false };
+        kept[address] = list.pictures[address] || newPicture(PictureRetryMinMs);
       }
+    }
+    if (list === shownList()) {
+      paintedView = '';
     }
     for (var old in list.pictures) {
       if (Object.prototype.hasOwnProperty.call(list.pictures, old) && !kept[old]) {
@@ -1251,6 +1256,33 @@
     }
   }
 
+  function newPicture(waitMs) {
+    return { url: '', loading: false, waitMs: waitMs, after: 0, dropped: false };
+  }
+
+  // Where the car in view is in the player's own paint: cars/3f9a-0.png in paint 5 is cars/3f9a-0-5.png.
+  // Empty for a track, and when the game knows no paints.
+  function paintedAddress(list) {
+    var item = list.items[inView(list)];
+    return item && item.picture && list.paint != null ? item.picture.replace(/\.png$/, '-' + list.paint + '.png') : '';
+  }
+
+  // The big picture. While a car's new paint is being made it stays in the paint it had; a car that
+  // has just come into view is shown as the grid has it until then.
+  function showView(list) {
+    var index = inView(list);
+    var plain = list.items[index] ? list.items[index].picture : '';
+    var painted = list.pictures[paintedAddress(list)];
+    if (painted && painted.url) {
+      el.pickPicture.src = painted.url;
+      el.pickView.classList.add('pictured');
+      paintedView = plain;
+    } else if (!paintedView || paintedView !== plain) {
+      showPicture(list, index, el.pickView, el.pickPicture);
+      paintedView = '';
+    }
+  }
+
   // How far a tile is from what the grid shows, in pixels: 0 when on screen. The one in view comes
   // before all of them.
   function pictureRank(list, index) {
@@ -1271,12 +1303,18 @@
     clearTimeout(pictureTimer);
     var time = now();
     var list = shownList();
+    var painted = list ? paintedAddress(list) : '';
+    if (painted && !list.pictures[painted]) {
+      list.pictures[painted] = newPicture(PaintedRetryMinMs);
+    }
     while (picturesWanted() && pictureLoads < MaxPictureLoads) {
       var best = null;
       var bestRank = 0;
       var next = Infinity;
-      for (var i = 0; i < list.items.length; i++) {
-        var address = list.items[i].picture;
+      // One past the end is the car in view in its paint, the most wanted of all.
+      for (var i = 0; i <= list.items.length; i++) {
+        var isPainted = i === list.items.length;
+        var address = isPainted ? painted : list.items[i].picture;
         var picture = list.pictures[address];
         if (!picture || picture.url || picture.loading) {
           continue;
@@ -1285,7 +1323,7 @@
           next = Math.min(next, picture.after);
           continue;
         }
-        var rank = pictureRank(list, i);
+        var rank = isPainted ? -2 : pictureRank(list, i);
         if (best === null || rank < bestRank) {
           best = address;
           bestRank = rank;
@@ -1319,10 +1357,10 @@
         for (var i = 0; i < list.items.length; i++) {
           if (list.items[i].picture === address) {
             showPicture(list, i, list.tiles[i], list.tiles[i].firstChild);
-            if (list === shownList() && i === inView(list)) {
-              showPicture(list, i, el.pickView, el.pickPicture);
-            }
           }
+        }
+        if (list === shownList()) {
+          showView(list);
         }
       }
       setTimeout(function () {
@@ -1395,11 +1433,13 @@
       el.pickName.textContent = item.name;
       el.trackLaps.textContent = item.laps || '';
       el.trackLaps.parentNode.classList[item.laps ? 'add' : 'remove']('known');
-      showPicture(list, index, el.pickView, el.pickPicture);
       for (var i = 0; i < list.tiles.length; i++) {
         list.tiles[i].classList[i === index ? 'add' : 'remove']('on');
       }
       keepInGrid(list.grid, list.tiles[index]);
+    });
+    put('pick.picture', [list.name, gridMoves, index, list.paint].join(':'), function () {
+      showView(list);
     });
     put('pick.tuning', [list.name, gridMoves, index, list.tuning, list.paint, list.editing].join(':'), function () {
       var car = list.items[index] || cleanItem(null);
@@ -1428,7 +1468,7 @@
       }
     });
     // Another one is in view, or loading may go on again.
-    put('pick.pictures', [gridMoves, index, picturesWanted()].join(':'), loadPictures);
+    put('pick.pictures', [gridMoves, index, list.paint, picturesWanted()].join(':'), loadPictures);
   }
 
   // The badge holds a drawing and the number. Without votes there is none.
