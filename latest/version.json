@@ -1,5 +1,5 @@
 {
-    "version": "277ce3f0df134d47a2d035fa78548c78",
+    "version": "920f722c160c4257a8c080738f151db4",
     "files": [
         {
             "path": "index.html",
@@ -10,16 +10,16 @@
             "size": 782
         },
         {
-            "path": "Build/547fed71b6e78ecc69932130891d00ff.loader.js",
+            "path": "Build/01386eb0ec6e54be8694de02b149a4f8.loader.js",
             "size": 119213
         },
         {
-            "path": "Build/674634ca5903a262133d37f52df229e9.data.unityweb",
-            "size": 89263362
+            "path": "Build/2eaa017653ce7577ad706bf1b16d8442.data.unityweb",
+            "size": 89277535
         },
         {
-            "path": "Build/bbe1eb90508e9843398f3823675e9ad7.wasm.unityweb",
-            "size": 9196771
+            "path": "Build/3d2343a5966a23f837c56823373a4c3a.wasm.unityweb",
+            "size": 9194456
         },
         {
             "path": "Build/fbcf522c54167decc00acc81893d5e40.framework.js.unityweb",
