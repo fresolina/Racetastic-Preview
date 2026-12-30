@@ -1,0 +1,73 @@
+{
+    "version": "2835417c99aa47d8a9dca14526e6ebf0",
+    "files": [
+        {
+            "path": "index.html",
+            "size": 16482
+        },
+        {
+            "path": "manifest.webmanifest",
+            "size": 782
+        },
+        {
+            "path": "Build/5aa3f8383e186413bcb5632557df7744.loader.js",
+            "size": 119213
+        },
+        {
+            "path": "Build/a69733f8950342e7458d35c64d0231fc.wasm.unityweb",
+            "size": 9216514
+        },
+        {
+            "path": "Build/fbcf522c54167decc00acc81893d5e40.framework.js.unityweb",
+            "size": 70593
+        },
+        {
+            "path": "Build/fe7b9d68d0e2030bc2ad08bd2dc89703.data.unityweb",
+            "size": 91299511
+        },
+        {
+            "path": "TemplateData/loading.svg",
+            "size": 1586
+        },
+        {
+            "path": "TemplateData/style.css",
+            "size": 1444
+        },
+        {
+            "path": "StreamingAssets/Controller/controller.css",
+            "size": 30824
+        },
+        {
+            "path": "StreamingAssets/Controller/controller.js",
+            "size": 94873
+        },
+        {
+            "path": "StreamingAssets/Controller/index.html",
+            "size": 19212
+        },
+        {
+            "path": "StreamingAssets/Controller/selftest.html",
+            "size": 99121
+        },
+        {
+            "path": "TemplateData/icons/icon-192.png",
+            "size": 2538
+        },
+        {
+            "path": "TemplateData/icons/icon-512.png",
+            "size": 7421
+        },
+        {
+            "path": "TemplateData/icons/icon-maskable-512.png",
+            "size": 2910
+        },
+        {
+            "path": "TemplateData/icons/icon-maskable.svg",
+            "size": 444
+        },
+        {
+            "path": "TemplateData/icons/icon.svg",
+            "size": 385
+        }
+    ]
+}
